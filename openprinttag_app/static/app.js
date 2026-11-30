@@ -62,6 +62,11 @@
     certifications: "Certifications", tags: msg("Caractéristiques matière"), transmission_distance: msg("Transmission lumineuse"),
     hardness_shore_a: msg("Dureté Shore A"), hardness_shore_d: msg("Dureté Shore D"),
   };
+  const weightHints = {
+    nominal_netto_full_weight: msg("Poids de la matière seule à neuf, indiqué par le fabricant."),
+    actual_netto_full_weight: msg("Matière seule à neuf. Déduisez la tare du poids total mesuré sur la bobine neuve. Laissez vide si inconnu."),
+    empty_container_weight: msg("Poids de la bobine ou du contenant vide, appelé tare."),
+  };
   const nameOf = (name) => labels[name] || String(name).replaceAll("_", " ");
   const clone = (value) => value == null ? value : JSON.parse(JSON.stringify(value));
   let numberFormat = new Intl.NumberFormat(I18n.locale(), {maximumFractionDigits: 2});
@@ -494,7 +499,15 @@
     input.addEventListener("input", invalidatePreview);
     input.addEventListener("change", invalidatePreview);
     label.append(input);
-    if (field.max_length) label.append(node("span", "field-hint", msg("{0} octets{1} maximum", field.max_length, field.type === "bytes" ? "" : " UTF-8")));
+    const weightHint = weightHints[field.name];
+    if (weightHint) {
+      const hint = node("span", "field-hint weight-hint", weightHint);
+      title.id = `${input.id}-title`;
+      hint.id = `${input.id}-hint`;
+      input.setAttribute("aria-labelledby", title.id);
+      input.setAttribute("aria-describedby", hint.id);
+      label.append(hint);
+    } else if (field.max_length) label.append(node("span", "field-hint", msg("{0} octets{1} maximum", field.max_length, field.type === "bytes" ? "" : " UTF-8")));
     else if (field.type === "enum_array") label.append(node("span", "field-hint", msg("Liste de valeurs au format JSON, par exemple [1, 2].")));
     else if (field.type === "color_lab") label.append(node("span", "field-hint", msg("Trois valeurs au format JSON : [L, a, b].")));
     else if (field.type === "timestamp") label.append(node("span", "field-hint", msg("Date enregistrée en secondes Unix, uniquement si connue.")));

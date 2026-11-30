@@ -27,7 +27,9 @@ Une valeur inconnue reste inconnue. Le poids nominal, le poids réellement mesur
 
 ## Version et état du projet
 
-La **v0.27.0-rc.6** améliore l’inventaire : vue Production par défaut, boutons réordonnés et compteur des bobines absentes de Prusa Connect. La synchronisation Connect et la reprise des suivis suspendus par d’anciennes corrections manuelles ont été vérifiées sur le Pi. L’installation en une commande comprend le contrôleur Matter autonome, HTTPS, le démarrage en plein écran et le service de mise à jour sur Raspberry Pi OS 64 bits Trixie. Les sources complètes et leur empreinte SHA-256 sont disponibles sur la page de la version. [Préversion GitHub](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.6)
+La **v0.27.0-rc.7** ajoute une explication sous les trois champs de poids pour distinguer le poids nominal, le poids réel du filament et la tare. L’affichage a été vérifié sur le Pi. [Préversion GitHub](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.7)
+
+L’installation en une commande comprend le contrôleur Matter autonome, HTTPS, le démarrage en plein écran et le service de mise à jour sur Raspberry Pi OS 64 bits Trixie. Les sources complètes et leur empreinte SHA-256 sont disponibles sur la page de la version.
 
 La qualification comprend les sauvegardes et restaurations avec ou sans mot de passe, les notes de version et leur cache, ainsi que les moteurs de langue et de notifications. La réinstallation réelle, le retour arrière, HTTPS et le kiosque sont validés sur une station existante. L’installation complète sur carte SD vierge reste à qualifier. Voir le [guide d’installation](docs/33-installation-une-commande.md) et le [journal des versions](CHANGELOG.md).
 
@@ -36,6 +38,10 @@ La [procédure HTTPS](docs/31-https-local.md) installe des certificats propres �
 La version comprend les [notifications Chrome](docs/32-notifications-imprimante.md) de fin d’impression et d’intervention, avec un onglet ouvert en arrière-plan et des réglages propres à chaque navigateur.
 
 ## Nouveautés
+
+### [v0.27.0-rc.7 — Aides à la saisie des poids](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.7)
+
+- Aides de saisie sous le poids net initial nominal, le poids net initial réel et le poids du contenant vide. Affichage vérifié sur le Pi dans **Écriture** et **Inventaire → + Bobine emballée**. [Notes détaillées](CHANGELOG.md)
 
 ### [v0.27.0-rc.6 — Inventaire et suivi Prusa Connect](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.6)
 

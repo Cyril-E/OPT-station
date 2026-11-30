@@ -1,5 +1,15 @@
 # Versions publiques
 
+## v0.27.0-rc.7 — 30 novembre 2026
+
+Une explication sous chacun des trois champs distingue les poids du filament seul et la tare. Ces aides sont disponibles dans les quatre langues de l’interface.
+
+- **Poids net initial nominal**. Poids de la matière seule à neuf, indiqué par le fabricant.
+- **Poids net initial réel**. Poids de la matière seule à neuf, calculé en déduisant la tare du poids total mesuré. Le champ peut rester vide si ce poids est inconnu.
+- **Poids du contenant vide**. Poids de la bobine ou du contenant vide, appelé tare.
+
+L’affichage des trois explications a été vérifié sur le Raspberry Pi dans **Écriture → Informations de la bobine** et **Inventaire → + Bobine emballée**, avec les fichiers d’interface de cette version.
+
 ## v0.27.0-rc.6 — 12 novembre 2026
 
 - **Production par défaut** à l’ouverture de l’inventaire, avec les boutons dans l’ordre **Production → Stock → Terminées → Tout**.
