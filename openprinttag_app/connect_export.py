@@ -56,7 +56,7 @@ def export_data(item, organization):
     material["uuid"] = identity(main.get("material_uuid")) or str(uuid.uuid5(EXPORT_NAMESPACE, "material:" + digest(material)))
     package = {"material": material, "nominalNettoFullWeight": nominal}
     if main.get("filament_diameter") is not None:
-        package["filamentDiameter"] = round(main["filament_diameter"] * 1000)  # Connect: micrometres; OPT: mm.
+        package["filamentDiameter"] = round(main["filament_diameter"] * 1000)  # Connect creation expects micrometres.
     if main.get("nominal_full_length") is not None:
         package["nominalFullLength"] = main["nominal_full_length"]  # Both use millimetres.
     if identity(main.get("package_uuid")):
@@ -101,7 +101,12 @@ def differences(remote, title, payload):
     number("consumed_weight", remote.get("consumedWeight"), expected["dynamicData"]["consumedWeight"])
     number("nominal_netto_full_weight", remote.get("nominalNettoFullWeight"), expected["package"]["nominalNettoFullWeight"])
     number("actual_netto_full_weight", instance.get("actualNettoFullWeight"), expected.get("actualNettoFullWeight"))
-    number("filament_diameter", package.get("filamentDiameter"), expected["package"].get("filamentDiameter"))
+    diameter = package.get("filamentDiameter")
+    expected_diameter = expected["package"].get("filamentDiameter")
+    # Connect reads can report millimetres even though the creation payload uses micrometres.
+    if expected_diameter is not None and positive(diameter) and abs(diameter * 1000 - expected_diameter) <= .001:
+        diameter *= 1000
+    number("filament_diameter", diameter, expected_diameter)
     number("nominal_full_length", package.get("nominalFullLength"), expected["package"].get("nominalFullLength"))
     number("empty_container_weight", (package.get("container") or {}).get("emptyWeight"), (expected["package"].get("container") or {}).get("emptyWeight"))
     for label, actual, wanted in (("material_type", material.get("type"), expected["package"]["material"]["type"]),

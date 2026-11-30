@@ -10,7 +10,7 @@ import pytest
 
 from openprinttag_app.app import create_app
 from openprinttag_app.config import Settings
-from openprinttag_app.connect_export import export_data
+from openprinttag_app.connect_export import differences, export_data
 from openprinttag_app.prusa_connect import ConnectError, WAREHOUSE_QUERY, WAREHOUSE_MATERIALS_QUERY
 from test_connect_export import ExportCloud, setup, preview, send
 from test_prusa_connect import MAIN, TOKEN, configure
@@ -85,6 +85,36 @@ def test_already_present_after_preview_is_skipped_without_repair_or_overwrite(tm
     assert not any(call[2]['query'] == WAREHOUSE_MATERIALS_QUERY for call in cloud.calls[calls_before:])
     assert exporter._journal(exporter._key(cfg.read()['organization_id'], item['instance_uuid'])) is None
     assert store.get_spool(item['id']) == item
+
+
+def test_group_verifies_each_spool_when_connect_returns_diameter_in_millimetres(tmp_path):
+    store, first, cfg, cloud, exporter = setup(tmp_path)
+    second = new_spool(store, filament_diameter=2.85)
+
+    def read_diameter_in_millimetres(url, headers, body):
+        status, raw = cloud(url, headers, body)
+        if json.loads(body)['query'] == WAREHOUSE_QUERY:
+            response = json.loads(raw)
+            for item in response['data']['warehouse']['items']['nodes']:
+                package = item['materialPackageInstance']['package']
+                package['filamentDiameter'] /= 1000
+            raw = json.dumps(response).encode()
+        return status, raw
+
+    exporter.client.fetch = read_diameter_in_millimetres
+    confirmed = exporter.preview_missing()
+    assert confirmed['counts']['ready'] == 2
+    for item in (first, second):
+        result = send_missing(exporter, row_for(confirmed, item))
+        assert result['created'] and result['verified'] and result['visible_in_connect']
+    assert cloud.created == len(cloud.warehouse) == 2
+    assert exporter.preview_missing()['counts']['present'] == 2
+
+    title, payload = export_data(first, cfg.read()['organization_id'])
+    remote = deepcopy(cloud.warehouse[0])
+    assert remote['materialPackageInstance']['package']['filamentDiameter'] == 1750
+    remote['materialPackageInstance']['package']['filamentDiameter'] = 2.85
+    assert differences(remote, title, payload) == ['filament_diameter']
 
 
 def test_concurrent_group_requests_and_repeat_preview_do_not_duplicate(tmp_path):

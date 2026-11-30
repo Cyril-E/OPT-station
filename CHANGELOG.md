@@ -1,5 +1,11 @@
 # Versions publiques
 
+## v0.27.0-rc.9 — 30 novembre 2026
+
+OPT Station convertit le diamètre renvoyé en millimètres par Prusa Connect avant de vérifier les données envoyées. Une valeur équivalente, par exemple 1,75 mm pour 1 750 µm, permet à l’envoi groupé de passer à la bobine suivante. Si le diamètre diffère, OPT Station signale l’écart.
+
+L’envoi groupé a été validé sur le Raspberry Pi avec les huit bobines **B0095 à B0102**. Le journal d’OPT Station confirme les huit créations et leurs relectures. Un nouveau contrôle de l’entrepôt a retrouvé une seule fiche par bobine, avec les identifiants et les données attendus.
+
 ## v0.27.0-rc.8 — 30 novembre 2026
 
 Lors de la préparation d’une bobine avec un tag déjà utilisé, les deux avertissements et la case **Réutiliser ce tag et remplacer son contenu** s’affichent en bas du formulaire **Écriture**, juste au-dessus de **Relire le tag présenté** et **Vérifier les modifications**.
