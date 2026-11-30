@@ -27,7 +27,7 @@ Une valeur inconnue reste inconnue. Le poids nominal, le poids réellement mesur
 
 ## Version et état du projet
 
-La **v0.27.0-rc.7** ajoute une explication sous les trois champs de poids pour distinguer le poids nominal, le poids réel du filament et la tare. L’affichage a été vérifié sur le Pi. [Préversion GitHub](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.7)
+La **v0.27.0-rc.8** affiche les avertissements et la confirmation de réutilisation du tag juste au-dessus des boutons de relecture et de vérification. L’emplacement a été vérifié sur le Pi. [Préversion GitHub](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.8)
 
 L’installation en une commande comprend le contrôleur Matter autonome, HTTPS, le démarrage en plein écran et le service de mise à jour sur Raspberry Pi OS 64 bits Trixie. Les sources complètes et leur empreinte SHA-256 sont disponibles sur la page de la version.
 
@@ -38,6 +38,10 @@ La [procédure HTTPS](docs/31-https-local.md) installe des certificats propres �
 La version comprend les [notifications Chrome](docs/32-notifications-imprimante.md) de fin d’impression et d’intervention, avec un onglet ouvert en arrière-plan et des réglages propres à chaque navigateur.
 
 ## Nouveautés
+
+### [v0.27.0-rc.8 — Réutilisation des tags RFID](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.8)
+
+- Lors de la préparation d’une bobine avec un tag déjà utilisé, les deux avertissements et la case **Réutiliser ce tag et remplacer son contenu** s’affichent en bas du formulaire **Écriture**, juste au-dessus de **Relire le tag présenté** et **Vérifier les modifications**. [Notes détaillées](CHANGELOG.md)
 
 ### [v0.27.0-rc.7 — Aides à la saisie des poids](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.7)
 

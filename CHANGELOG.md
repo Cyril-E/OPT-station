@@ -1,5 +1,11 @@
 # Versions publiques
 
+## v0.27.0-rc.8 — 30 novembre 2026
+
+Lors de la préparation d’une bobine avec un tag déjà utilisé, les deux avertissements et la case **Réutiliser ce tag et remplacer son contenu** s’affichent en bas du formulaire **Écriture**, juste au-dessus de **Relire le tag présenté** et **Vérifier les modifications**.
+
+L’affichage a été vérifié sur le Raspberry Pi après relecture du tag RFID de la bobine **B0088**, avec les mêmes fichiers d’interface que ceux de cette préversion.
+
 ## v0.27.0-rc.7 — 30 novembre 2026
 
 Une explication sous chacun des trois champs distingue les poids du filament seul et la tare. Ces aides sont disponibles dans les quatre langues de l’interface.

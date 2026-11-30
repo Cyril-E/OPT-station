@@ -531,25 +531,24 @@
     const tag = state.editorTag;
     const note = $("editor-reader-note");
     note.className = "notice";
-    const reuseRequired = Boolean(state.stockSource && tag && (tag.reuse_required || !isBlank(tag)));
-    $("editor-reuse").hidden = !reuseRequired || Boolean(tag?.association_pending);
+    const showReuse = Boolean(state.stockSource && tag && !tag.association_pending && (tag.reuse_required || !isBlank(tag)));
+    note.hidden = showReuse;
+    $("editor-reuse").hidden = !showReuse;
     $("reuse-tag-confirm").checked = state.reuseConfirmed;
     setText("editor-reuse-description", tag?.reuse_source && tag.reuse_source.id !== state.stockSource?.id
       ? msg("Ce tag est associé à {0}. Après écriture et relecture réussies, cette ancienne fiche sera conservée sans association RFID. Son état, ses notes et sa consommation resteront inchangés.", tag.reuse_source.spool_number)
       : msg("Le contenu précédent de ce tag sera remplacé par les données de la bobine choisie. Une sauvegarde sera faite avant l’écriture."));
-    if (!tag) I18n.text(note, msg("Relisez le tag présenté pour préparer son écriture."));
-    else if (tag.association_pending) I18n.text(note, msg("Ce tag attend son association à la bobine. Confirmer l’association sans réécrire le tag."));
-    else if (reuseRequired) {
-      I18n.text(note, msg("Tag déjà utilisé : vérifiez son contenu, puis confirmez sa réutilisation ci-dessous pour préparer le remplacement."));
-      note.classList.add("warning");
+    if (!showReuse) {
+      if (!tag) I18n.text(note, msg("Relisez le tag présenté pour préparer son écriture."));
+      else if (tag.association_pending) I18n.text(note, msg("Ce tag attend son association à la bobine. Confirmer l’association sans réécrire le tag."));
+      else if (state.editorMode === "create" && !isBlank(tag)) {
+        I18n.text(note, isSimulation() ? msg("La création nécessite un tag vierge. Dans le simulateur, choisissez « Créer un tag vierge », ou passez en modification pour corriger cette bobine.") : msg("La création nécessite un tag vierge. Présentez-en un autre, ou choisissez « Modifier un tag existant » pour corriger cette bobine."));
+        note.classList.add("warning");
+      } else if (state.editorMode === "update" && isBlank(tag)) {
+        I18n.text(note, msg("Le tag lu est vierge. Choisissez « Nouveau tag » pour renseigner sa fiche."));
+        note.classList.add("warning");
+      } else I18n.text(note, msg("{0} · {1}. Vérifiez les données avant écriture.", state.editorMode === "create" ? msg("Création sur tag vierge") : msg("Modification du tag lu"), tag.uid));
     }
-    else if (state.editorMode === "create" && !isBlank(tag)) {
-      I18n.text(note, isSimulation() ? msg("La création nécessite un tag vierge. Dans le simulateur, choisissez « Créer un tag vierge », ou passez en modification pour corriger cette bobine.") : msg("La création nécessite un tag vierge. Présentez-en un autre, ou choisissez « Modifier un tag existant » pour corriger cette bobine."));
-      note.classList.add("warning");
-    } else if (state.editorMode === "update" && isBlank(tag)) {
-      I18n.text(note, msg("Le tag lu est vierge. Choisissez « Nouveau tag » pour renseigner sa fiche."));
-      note.classList.add("warning");
-    } else I18n.text(note, msg("{0} · {1}. Vérifiez les données avant écriture.", state.editorMode === "create" ? msg("Création sur tag vierge") : msg("Modification du tag lu"), tag.uid));
     setText("editor-current-tag", tag ? `${spoolName(tag)} · ${tag.uid}` : msg("Aucun tag lu."));
     const protection = $("editor-protection"); clear(protection);
     if (state.stockSource) {
