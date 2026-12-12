@@ -27,7 +27,7 @@ Une valeur inconnue reste inconnue. Le poids nominal, le poids réellement mesur
 
 ## Version et état du projet
 
-La **v0.27.0-rc.9** corrige l’interruption de l’envoi groupé de bobines vers Prusa Connect. L’envoi d’un lot de huit bobines a été vérifié sur le Pi. [Préversion GitHub](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.9)
+La **v0.27.0-rc.10** améliore l’inventaire tactile, la recherche et la reprise du suivi des quantités depuis Prusa Connect. [Préversion GitHub](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.10)
 
 L’installation en une commande comprend le contrôleur Matter autonome, HTTPS, le démarrage en plein écran et le service de mise à jour sur Raspberry Pi OS 64 bits Trixie. Les sources complètes et leur empreinte SHA-256 sont disponibles sur la page de la version.
 
@@ -38,6 +38,11 @@ La [procédure HTTPS](docs/31-https-local.md) installe des certificats propres �
 La version comprend les [notifications Chrome](docs/32-notifications-imprimante.md) de fin d’impression et d’intervention, avec un onglet ouvert en arrière-plan et des réglages propres à chaque navigateur.
 
 ## Nouveautés
+
+### [v0.27.0-rc.10 — Inventaire tactile et suivi des bobines](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.10)
+
+- Recherche par mots sans accents, nombre de résultats par vue, jauges et dates lisibles sur petit écran. Le retrait et l’archivage demandent confirmation. [Guide de l’inventaire](docs/35-filtres-et-photos.md)
+- Vérification des bobines manquantes à l’ouverture et reprise explicite du suivi après correction manuelle. [Guide Prusa Connect](docs/39-prusa-connect-et-entrepot.md)
 
 ### [v0.27.0-rc.9 — Envoi groupé vers Prusa Connect](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.9)
 

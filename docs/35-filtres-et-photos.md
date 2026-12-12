@@ -6,6 +6,12 @@ Dans **Inventaire → Vos bobines**, choisir **Production**, **Stock**, **Termin
 
 Ouvrir **Marques** ou **Matières**, puis cocher une ou plusieurs valeurs. Les choix proviennent des bobines de l’inventaire, archives comprises. Plusieurs choix dans une même rubrique s’additionnent; les deux rubriques, l’état et la recherche se combinent. Une valeur non renseignée peut aussi être sélectionnée. **Effacer les filtres** efface la recherche et les sélections de marque/matière, en conservant la vue choisie. Les filtres restent actifs pendant les actualisations et les changements de langue du même onglet.
 
+La recherche accepte plusieurs mots dans n’importe quel ordre et ignore les accents. Par exemple, `ocean petg` retrouve **PETG Bleu océan**. Un numéro saisi seul, comme `b42`, désigne précisément **B0042**, même si une autre fiche le cite dans ses notes.
+
+Chaque vue indique le nombre de fiches correspondant à la recherche et aux filtres. Lorsque les résultats sont dans une autre vue, **Voir dans Tout** les affiche sans effacer les critères. Les chiffres en haut de page et la vérification Prusa Connect gardent leur portée globale.
+
+Sur écran étroit, le poids restant, la jauge et les dates figurent dans chaque ligne avec ses boutons. Ouvrir le détail d’une bobine signalée **Suivi Connect suspendu** pour consulter la cause et [reprendre le suivi](39-prusa-connect-et-entrepot.md).
+
 ## Joindre une photo
 
 1. Ouvrir le détail d’une bobine puis **Photos**, ou cliquer sur **Photos** dans une carte de favori/modèle.

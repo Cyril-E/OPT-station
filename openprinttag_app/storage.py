@@ -24,6 +24,17 @@ def dumps(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
+def _connect_counter_held(snapshot):
+    """Include older RFID corrections that predate the manual_hold flag."""
+    cloud = snapshot.get("connect_sync") or {}
+    edits = (snapshot.get("local_edits") or {}).get("aux", {})
+    return bool(cloud.get("manual_hold")) or (
+        "consumed_weight" in edits and not (
+            cloud.get("managed") is True and edits["consumed_weight"] == cloud.get("consumed_weight")
+        )
+    )
+
+
 class ConflictError(ValueError):
     pass
 
@@ -166,6 +177,9 @@ class Store:
             return None
         result = json.loads(row["snapshot"])
         validate_local_edits(result)
+        if (row["in_stock"] and not row["completed_at"] and result["main"].get("material_class") == "FFF"
+                and _connect_counter_held(result)):
+            result["connect_manual_hold"] = True
         edits = result.pop("local_edits", None)
         if edits:
             if row["label_state"] != "rfid":
@@ -224,6 +238,17 @@ class Store:
         with self.connect() as db:
             row = db.execute("SELECT value FROM metadata WHERE key='inventory_revision'").fetchone()
             return int(row[0]) if row else 0
+
+    def inventory_status(self):
+        """One SQLite snapshot per status poll, without loading the notebook text."""
+        with self.connect() as db:
+            return dict(db.execute("""
+                SELECT
+                    COALESCE((SELECT CAST(value AS INTEGER) FROM metadata WHERE key='library_revision'), 0) AS library_revision,
+                    COALESCE((SELECT CAST(value AS INTEGER) FROM metadata WHERE key='inventory_revision'), 0) AS inventory_revision,
+                    (SELECT revision FROM inventory_notes WHERE id=1) AS inventory_notes_revision,
+                    (SELECT COUNT(*) FROM spools WHERE completed_at IS NOT NULL) AS completed_spools_count
+            """).fetchone())
 
     @staticmethod
     def _allocate_number(db):
@@ -421,10 +446,7 @@ class Store:
             pending = db.execute("SELECT inventory_id,detail FROM operations WHERE status IN ('pending','uncertain','tag_verified')").fetchall()
             if any(p["inventory_id"] == row["id"] or (self.operation_reuse(p["detail"]) or {}).get("inventory_id") == row["id"] for p in pending):
                 return {**result, "status": "rfid_busy"}
-            cloud = before.get("connect_sync", {})
-            edits = before.get("local_edits", {}).get("aux", {})
-            if cloud.get("manual_hold") or ("consumed_weight" in edits and
-                    not (cloud.get("managed") is True and edits["consumed_weight"] == cloud.get("consumed_weight"))):
+            if _connect_counter_held(before):
                 return {**result, "status": "manual_override"}
             initial = before["main"].get("actual_netto_full_weight", before["main"].get("nominal_netto_full_weight"))
             remote = sample.get("initial_weight")

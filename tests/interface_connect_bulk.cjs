@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const root = path.join(__dirname, '../openprinttag_app/static');
 const markup = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+assert.match(markup, /<body data-tab="inventory">/);
 const events = {}, windowEvents = {}, elements = new Map(), answers = [], calls = [], dispatched = [];
 let now = 1000;
 class Element {
@@ -156,12 +157,19 @@ const success = {body:{status:'created',created:true,verified:true,visible_in_co
   answers.push(new Promise(r => { resolve = r; }));
   emit(true); await tick();
   const duringRead = calls.length;
+  events['opt-station-inventory-loaded']({detail: {recheckConnect: false}});
+  await tick();
+  assert.equal(calls.length, duringRead);
   await click('open'); assert.equal(calls.length, duringRead);
   resolve({body:{organization:'Test team', items:pendingItems, counts:{total:1,missing:1,ready:1,present:0,blocked:0}}});
   await tick(); await tick();
   assert.equal(get('send').disabled, false);
   assert.equal(get('count').textContent, '1');
   await click('close');
+  events['opt-station-inventory-loaded']({detail: {recheckConnect: false}});
+  await tick();
+  assert.equal(get('count').textContent, '1');
+  assert.equal(calls.length, duringRead);
   answers.push(new Promise(r => { resolve = r; }));
   events['opt-station-inventory-loaded'](); await tick();
   emit(false);

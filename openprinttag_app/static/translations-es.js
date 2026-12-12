@@ -1,6 +1,20 @@
 "use strict";
 // Spanish UI messages. User data and canonical RFID values stay unchanged.
 window.OPT_ES = Object.freeze({
+  "Voir dans Tout ({0})": "Ver en Todo ({0})",
+  "Aucune bobine dans cette vue": "No hay bobinas en esta vista",
+  "Modifiez la recherche ou effacez les filtres.": "Cambia la búsqueda o borra los filtros.",
+  "Suivi Connect suspendu": "Seguimiento de Connect en pausa",
+  "1 bobine affichée": "1 bobina mostrada",
+  "{0} bobines affichées": "{0} bobinas mostradas",
+  "Marquer cette bobine comme terminée ?": "¿Marcar esta bobina como terminada?",
+  "La fiche sera archivée et le compteur de bobines consommées augmentera. Cette action est définitive. Le dernier poids connu sera conservé.": "La ficha se archivará y aumentará el contador de bobinas consumidas. Esta acción es irreversible. Se conservará el último peso conocido.",
+  "Retirer cette bobine de l’inventaire ?": "¿Retirar esta bobina del inventario?",
+  "La bobine quittera la liste sans être comptée comme terminée. Sa fiche et son tag seront conservés.": "La bobina se retirará de la lista sin contarla como terminada. Su ficha y su etiqueta se conservarán.",
+  "Le blocage manuel sera levé. Si le suivi est activé, la prochaine lecture pourra augmenter la consommation. Le tag restera inchangé.": "Se quitará el bloqueo manual. Si el seguimiento está activado, la próxima lectura podrá aumentar el consumo registrado. La etiqueta no cambiará.",
+  "Blocage manuel levé. La quantité actuelle est conservée.": "Bloqueo manual retirado. Se conserva la cantidad actual.",
+  "Une correction manuelle suspend la mise à jour des quantités depuis Prusa Connect.": "Una corrección manual ha pausado la actualización de cantidades desde Prusa Connect.",
+  "Modifier la consommation suspend le suivi automatique de cette bobine par Prusa Connect. Vous pourrez le reprendre depuis sa fiche.": "Cambiar el consumo pausará las actualizaciones automáticas de esta bobina desde Prusa Connect. Podrás reanudarlas desde su ficha.",
   "Accès complet requis pour vérifier Prusa Connect.": "Se requiere acceso completo para comprobar Prusa Connect.",
   "Vérification de l’entrepôt Prusa Connect…": "Comprobando el almacén de Prusa Connect…",
   "Prusa Connect indisponible · présence des bobines à vérifier.": "Prusa Connect no disponible · hay que verificar la presencia de las bobinas.",

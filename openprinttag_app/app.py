@@ -777,17 +777,19 @@ def create_app(settings: Settings | None = None, camera: CameraScanner | None = 
 
     @app.get("/api/status")
     def status(request: Request):
+        can_browse = local_station(request) or network.mode != "disabled"
+        inventory_state = store.inventory_status() if can_browse else {
+            "library_revision": store.library_revision(), "inventory_revision": None,
+            "inventory_notes_revision": None, "completed_spools_count": None,
+        }
         return {"version": __version__, "mode": settings.mode, "local_station": local_station(request), "station_access": station_access(request),
                 "network": network.snapshot(),
                 "power": station_power.state(),
                 "mcp": {"enabled": mcp_configuration.enabled, "revision": mcp_configuration.revision},
-                "updates": update_status() if local_station(request) or network.mode != "disabled" else None,
+                "updates": update_status() if can_browse else None,
                 "assistant": assistant.public() if station_access(request) else None,
-                "library_revision": store.library_revision(),
-                "inventory_revision": store.inventory_revision() if local_station(request) or network.mode != "disabled" else None,
-                "connect_warehouse": connect_monitor.inventory_warehouse() if local_station(request) or network.mode != "disabled" else None,
-                "inventory_notes_revision": store.inventory_notes()["revision"] if local_station(request) or network.mode != "disabled" else None,
-                "completed_spools_count": store.completed_count() if local_station(request) or network.mode != "disabled" else None,
+                **inventory_state,
+                "connect_warehouse": connect_monitor.inventory_warehouse() if can_browse else None,
                 "reader": reader.status(), "camera": camera.status(), "specification_commit": "060e420892d66c062c8af440c97701aab96bac79"}
 
     @app.get("/api/configuration/touchscreen")

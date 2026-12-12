@@ -141,10 +141,13 @@ def test_manual_quantity_holds_until_explicit_resume_then_tag_can_catch_up(tmp_p
     store = Store(tmp_path / "inventory.sqlite3");item = add(store, kind)
     store.sync_connect_consumption(sample(item), "2026-11-01T15:00:00+00:00", apply=True)
     item = store.get_spool(item["id"])
+    assert not item.get("connect_manual_hold")
     item = store.set_remaining_weight(item["id"], item["version"], 900)["item"]
     assert item["aux"]["consumed_weight"] == 125 and item["connect_sync"]["manual_hold"]
+    assert store.list_spools()[0]["connect_manual_hold"] is True
     assert store.sync_connect_consumption(sample(item, 140), "2026-11-01T15:01:00+00:00", apply=True)["status"] == "manual_override"
     item = store.resume_connect_consumption(item["id"], item["version"])
+    assert not item.get("connect_manual_hold")
     assert item["aux"]["consumed_weight"] == 125
     assert store.sync_connect_consumption(sample(item, 140), "2026-11-01T15:02:00+00:00", apply=True)["updated"]
     if kind == "rfid":
@@ -255,11 +258,28 @@ def test_warehouse_failure_does_not_stop_loaded_spool_and_settings_race_cannot_a
     assert store.get_spool(item["id"]) == saved
 
 
+def test_legacy_rfid_hold_matches_collector_and_disappears_after_explicit_resume(tmp_path):
+    store = Store(tmp_path / "inventory.sqlite3")
+    item = add(store, "rfid")
+    item = store.set_remaining_weight(item["id"], item["version"], 900)["item"]
+    with store.connect() as db:
+        snapshot = json.loads(db.execute("SELECT snapshot FROM spools").fetchone()[0])
+        del snapshot["connect_sync"]
+        db.execute("UPDATE spools SET snapshot=?", (json.dumps(snapshot),))
+    assert store.list_spools()[0]["connect_manual_hold"]
+    assert store.sync_connect_consumption(sample(item), "2026-11-01T15:00:00+00:00", apply=True)["status"] == "manual_override"
+    resumed = store.resume_connect_consumption(item["id"], item["version"])
+    assert not resumed.get("connect_manual_hold") and resumed["rfid_sync_pending"]
+    assert resumed["aux"] == item["aux"]
+    assert store.sync_connect_consumption(sample(item), "2026-11-01T15:00:01+00:00", apply=False)["status"] == "ready"
+
+
 def test_manual_edit_before_first_cloud_read_needs_explicit_resume(tmp_path):
     store = Store(tmp_path / "inventory.sqlite3");item = add(store)
     item = store.patch_spool(item["id"], item["version"], aux={"consumed_weight": 120})["item"]
     assert store.sync_connect_consumption(sample(item, 140), "2026-11-01T15:00:00+00:00", apply=True)["status"] == "manual_override"
     assert store.get_spool(item["id"]) == item
+    assert not store.complete(item["id"], item["version"]).get("connect_manual_hold")
 
 
 @pytest.mark.parametrize("response", [b'{"data":null}', b'{"errors":[{"message":"private upstream details"}]}', b'not json'])
@@ -288,6 +308,7 @@ def test_connect_api_requires_full_access_and_never_exposes_tokens_or_calls_hard
         assert remote.get("/api/configuration/connect").status_code == 403
         assert remote.get("/api/printer/connect").status_code == 403
         assert remote.post("/api/printer/connect/test", json={}).status_code == 403
+        assert remote.post(f"/api/printer/connect/resume/{item['id']}", json={"version": item["version"]}).status_code == 403
 
 
 def test_backup_carries_private_access_and_provenance_but_restore_disables_connect(tmp_path):

@@ -248,6 +248,23 @@ def test_missing_spool_and_json_origin_host_and_power_checks(station):
     assert app.state.store.get_spool(a['id'])==a and app.state.store.inventory_notes()['revision']==0
 
 
+def test_status_reads_consistent_inventory_counters_without_note_content(station):
+    app, client = station
+    store = app.state.store
+    empty = store.inventory_status()
+    assert empty == dict(library_revision=0, inventory_revision=0, inventory_notes_revision=0, completed_spools_count=0)
+    item = packaged(client)
+    store.complete(item["id"], item["version"])
+    store.save_inventory_notes(TEXT, 0)
+    client.post("/api/favorites", json={"name": "Status test", "main": MAIN}).raise_for_status()
+    expected = dict(library_revision=store.library_revision(), inventory_revision=store.inventory_revision(),
+                    inventory_notes_revision=store.inventory_notes()["revision"], completed_spools_count=store.completed_count())
+    assert store.inventory_status() == expected
+    status = client.get("/api/status").json()
+    assert {key: status[key] for key in expected} == expected
+    assert "Bobine vide" not in str(status)
+
+
 def test_inventory_mode_can_edit_notes_and_disabled_mode_cannot_read_them(station):
     app,local=station;a=packaged(local)
     with TestClient(app,client=('192.0.2.42',1)) as remote:

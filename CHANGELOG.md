@@ -1,5 +1,23 @@
 # Versions publiques
 
+## v0.27.0-rc.10 — 12 décembre 2026
+
+### Inventaire et écran tactile
+
+- Le poids restant, la jauge et les dates restent visibles à côté des actions ou au-dessus sur les petits écrans. Les commandes tactiles sont plus grandes et les cinq onglets tiennent sur une ligne sur téléphone.
+- **Production**, **Stock**, **Terminées** et **Tout** affichent le nombre de résultats. La recherche ignore les accents et accepte plusieurs mots dans le désordre. Saisir `b42` seul retrouve **B0042**. Le bouton **Voir dans Tout** conserve la recherche quand les résultats sont dans une autre vue.
+- Avant un retrait ou un archivage définitif, OPT Station rappelle le numéro et le nom de la bobine et demande confirmation.
+
+### Suivi Prusa Connect
+
+- Le compteur des bobines manquantes se lance dès l’ouverture de l’inventaire avec l’accès complet. Changer le tri ne relance pas la vérification. L’envoi des bobines nécessite toujours une confirmation.
+- **Suivi Connect suspendu** signale une correction manuelle, y compris ancienne. Depuis la fiche, le bouton **Reprendre le compteur Connect** permet de lever ce blocage après confirmation avec l’accès complet. Cette opération conserve le poids actuel et laisse le tag RFID intact.
+
+### Fiabilité
+
+- Une réponse tardive ne remplace plus un tri récent ni les notes en cours de saisie sur une autre fiche. Après une coupure, la station retente les lectures sans répéter les écritures.
+- OPT Station lit les compteurs d’inventaire et les numéros de révision en une seule requête SQLite.
+
 ## v0.27.0-rc.9 — 30 novembre 2026
 
 OPT Station convertit le diamètre renvoyé en millimètres par Prusa Connect avant de vérifier les données envoyées. Une valeur équivalente, par exemple 1,75 mm pour 1 750 µm, permet à l’envoi groupé de passer à la bobine suivante. Si le diamètre diffère, OPT Station signale l’écart.

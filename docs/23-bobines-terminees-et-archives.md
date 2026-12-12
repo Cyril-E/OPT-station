@@ -4,21 +4,21 @@ Fonction du développement **0.9.0.dev0**, depuis l’onglet **Inventaire**. Ell
 
 ## Terminer une bobine
 
-Dans la liste du stock ou dans le détail d’une fiche, cliquer sur **Marquer comme terminée**. La station :
+Dans la liste ou le détail d’une fiche, choisir **Marquer comme terminée**. Vérifier le numéro et le nom de la bobine dans la fenêtre de confirmation. **Annuler** ou la touche Échap ferme cette fenêtre sans enregistrer de changement. Une fois la fin confirmée, la station effectue les opérations suivantes.
 
 - Sort la bobine du stock actif et de son total de matière restante.
-- Enregistre la date de fin et conserve sa fiche dans **Terminées · archives**.
+- Enregistre la date de fin et conserve sa fiche dans **Terminées**.
 - Ajoute une seule bobine au compteur **BOBINES CONSOMMÉES**.
 
 La fin de bobine est une déclaration explicite. Un restant à zéro ne déclenche pas automatiquement cette action. Il n’est pas nécessaire de poser le tag sur le lecteur et aucune lecture, écriture NFC ou impression n’est déclenchée.
 
 Les dernières données connues restent intactes : identité de la bobine, UID éventuel, dates d’entrée et de lecture, matière, consommation et poids restant. La quantité consommée n’est pas forcée au poids initial et une valeur inconnue reste inconnue. La vue d’archives indique donc **DERNIER RESTANT CONNU**, avec la date **TERMINÉE LE** séparée.
 
-Le bouton **Retirer** reste un simple retrait de stock, sans passage à l’état terminé et sans ajout au compteur. Une bobine retirée peut toujours revenir en stock; une bobine terminée reste archivée. Cette version ne propose pas d’annulation de fin de bobine.
+Le bouton **Retirer** demande aussi confirmation, y compris depuis **Lecture**. Une bobine retirée peut revenir en stock et ne compte pas comme consommée. L’archivage d’une bobine terminée est définitif.
 
 ## Consulter les archives
 
-Dans **Inventaire**, choisir **Terminées · archives**. Les fiches sont présentées de la fin la plus récente à la plus ancienne. La recherche et l’ouverture du détail restent disponibles, avec toutes les données conservées. **En stock** revient à la liste active.
+Dans **Inventaire**, choisir **Terminées**. Les fiches sont présentées de la fin la plus récente à la plus ancienne. La recherche et l’ouverture du détail restent disponibles, avec toutes les données conservées. **Production** affiche les bobines en service et **Stock** celles en réserve.
 
 Le compteur concerne toutes les bobines terminées, indépendamment de la recherche ou de la vue sélectionnée. Il est conservé après redémarrage et actualisé dans les autres navigateurs à leur prochain contrôle d’état, environ toutes les cinq secondes. Les anciennes bobines retirées ou indiquant zéro gramme ne sont pas comptées rétroactivement.
 

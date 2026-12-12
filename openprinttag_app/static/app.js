@@ -9,7 +9,8 @@
     status: null, schema: {main: [], aux: []}, currentTag: null,
     editorTag: null, editorMode: "create", preview: null, previewEpoch: 0, reuseConfirmed: false,
     inventory: [], inventoryView: "production", inventoryBrands: new Set(), inventoryMaterials: new Set(), favorites: [], editingFavorite: null, deletingFavorite: null, lastRead: null,
-    activeTab: "inventory", toastTimer: null, sourceQR: null, sourceFavorite: null,
+    inventoryEpoch: 0, inventoryRevision: null, libraryRevision: null, notesRevision: null, spoolAction: null,
+    activeTab: "inventory", toastTimer: null, startupErrorTimer: null, sourceQR: null, sourceFavorite: null,
     cameraScan: null, cameraEpoch: 0, cameraTimer: null, cameraStarting: false,
     cameraFrame: null, cameraResults: null, qrEpoch: 0,
     previousStationAccess: null,
@@ -23,6 +24,10 @@
     spoolNotesDrafts: new Map(),
     remainingDrafts: new Map(), printerConnect: null,
   };
+  const inventoryViews = [
+    ["inventory-production", "production"], ["inventory-stock", "stock"],
+    ["inventory-archives", "completed"], ["inventory-all", "all"],
+  ];
   const coreMain = new Set([
     "material_class", "material_type", "brand_name", "material_name", "gtin",
     "nominal_netto_full_weight", "actual_netto_full_weight", "empty_container_weight",
@@ -163,6 +168,8 @@
     ["sim-select", "sim-blank", "sim-consume"].forEach((id) => disabled(id, !canControl() || !isSimulation()));
     const associationPending = Boolean(state.currentTag?.association_pending);
     disabled("inventory-toggle", !readerReady || !state.currentTag || isBlank(state.currentTag) || associationPending || Boolean(state.currentTag?.inventory?.completed_at));
+    disabled("spool-action-confirm", !canConfirmSpoolAction());
+    disabled("spool-action-cancel", Boolean(state.spoolAction?.busy));
     disabled("edit-current", !readerReady || !state.currentTag || isBlank(state.currentTag) || associationPending);
     disabled("confirm-tag-association", !readerReady || !associationPending);
     disabled("model-from-tag", !readerReady || !state.currentTag || isBlank(state.currentTag));
@@ -230,7 +237,7 @@
     document.querySelectorAll(".tab-panel").forEach((panel) => { panel.hidden = panel.id !== `panel-${tab}`; });
     setText("page-breadcrumb", {read: msg("LECTURE"), write: msg("ÉCRITURE"), inventory: msg("INVENTAIRE"), printer: msg("IMPRIMANTE"), configuration: msg("PARAMÈTRES")}[tab]);
     document.dispatchEvent(new CustomEvent("opt-station-tab", {detail: {tab}}));
-    if (tab === "inventory") task(null, () => Promise.all([refreshStock(), refreshFavorites(), refreshInventoryNotes()]));
+    if (tab === "inventory") task(null, () => Promise.all([refreshStock({recheckConnect: false}), refreshFavorites(), refreshInventoryNotes()]));
     if (tab === "configuration") task(null, refreshConfiguration);
   }
 
@@ -244,12 +251,18 @@
       setEditorMode("create", null);
       notify(canBrowse() ? msg("Accès complet fermé. L’inventaire et les favoris restent disponibles.") : msg("Les accès distants ont été désactivés sur le Pi."));
     }
+    if (canBrowse() && state.previousStationAccess !== canControl() && $("detail-dialog").open && state.detailItem) {
+      showDetail(state.detailItem);
+    }
     state.previousStationAccess = canControl();
+    if (!canBrowse() || (!canControl() && state.spoolAction?.action === "resume")) closeSpoolAction();
     if (!canBrowse()) {
+      state.inventoryEpoch++; state.inventoryRevision = null; state.detailItem = null;
       state.currentTag = null; state.inventory = []; state.favorites = [];
       state.inventoryNotes = null; state.inventoryNotesDirty = false; state.spoolNotesDrafts.clear(); state.remainingDrafts.clear();
       $("inventory-notes").value = ""; $("spool-notes").value = "";
       clear($("inventory-list")); clear($("favorites-list"));
+      clear($("inventory-brands")); clear($("inventory-materials")); clear($("inventory-result-count"));
       $("inventory-last-spool").disabled = true;
       ["detail-dialog", "favorite-dialog", "delete-favorite-dialog", "packaged-dialog", "label-dialog", "model-source-dialog"].forEach((id) => { if ($(id).open) $(id).close(); });
     }
@@ -443,7 +456,7 @@
   async function scan() {
     const tag = await api("/api/reader/tag");
     setCurrentTag(tag);
-    await refreshStock();
+    await refreshStock({recheckConnect: false});
     return tag;
   }
   async function refreshSimulator() {
@@ -783,7 +796,7 @@
     renderLoadedSpools();
   });
 
-  function renderInventory() {
+  function renderInventory({updateFacets = false} = {}) {
     const items = state.inventory.filter((item) => item.in_stock !== false);
     const completed = state.inventory.filter((item) => item.completed_at);
     const archived = state.inventoryView === "completed";
@@ -792,16 +805,15 @@
     const known = items.filter((item) => typeof item.remaining_weight === "number");
     setText("stock-weight", known.length ? grams(known.reduce((total, item) => total + item.remaining_weight, 0)) : "—");
     setText("favorite-count", String(state.favorites.length));
-    const search = $("inventory-search").value.trim().toLocaleLowerCase("fr");
-    const eligible = state.inventory.filter(item => item.in_stock || item.completed_at);
-    renderInventoryFacets(eligible);
-    const source = (archived ? [...completed].sort((a, b) => b.completed_at.localeCompare(a.completed_at)) : eligible)
-      .filter(item => window.OPT_INVENTORY_FILTERS.matches(item, state.inventoryView, state.inventoryBrands, state.inventoryMaterials));
-    const numberSearch = /^b\d{1,18}$/i.test(search) ? "b" + search.slice(1).replace(/^0+(?=\d)/, "").padStart(4, "0") : null;
-    const visible = source.filter((item) => !search || (numberSearch ? item.spool_number?.toLowerCase() === numberSearch : [item.spool_number, item.notes, item.uid, ...Object.values(item.main || {}), ...Object.values(item.aux || {})].join(" ").toLocaleLowerCase("fr").includes(search)));
+    const search = $("inventory-search").value.trim();
+    if (updateFacets) renderInventoryFacets(state.inventory.filter(item => item.in_stock || item.completed_at));
+    const {visible, counts} = window.OPT_INVENTORY_FILTERS.select(
+      state.inventory, state.inventoryView, state.inventoryBrands, state.inventoryMaterials, search);
     const filtered = Boolean(search || state.inventoryBrands.size || state.inventoryMaterials.size);
+    $("inventory-clear-filters").disabled = !filtered && !$("inventory-search").value;
     setText("inventory-title", msg("Vos bobines"));
-    for (const [id, view] of [["inventory-all", "all"], ["inventory-stock", "stock"], ["inventory-production", "production"], ["inventory-archives", "completed"]]) {
+    for (const [id, view] of inventoryViews) {
+      setText(id + "-count", String(counts[view]));
       $(id).classList.toggle("selected", state.inventoryView === view); $(id).setAttribute("aria-pressed", String(state.inventoryView === view));
     }
     $("inventory-sort").disabled = archived;
@@ -810,14 +822,30 @@
     const container = $("inventory-list"); clear(container);
     if (!visible.length) {
       const empty = node("div", "table-empty");
-      empty.append(node("strong", "", filtered ? msg("Aucune bobine ne correspond") : archived ? msg("Aucune bobine terminée") : msg("Votre inventaire est prêt à être rempli")), node("span", "", filtered ? msg("Essayez une autre marque ou un autre matériau.") : archived ? msg("Les bobines marquées comme terminées apparaîtront ici.") : canControl() ? msg("Ajoutez une bobine emballée ou lisez un tag RFID pour entrer une bobine au stock.") : msg("Ajoutez une bobine emballée pour préparer son QR, ou consultez les bobines déjà enregistrées.")));
+      if (counts.all) {
+        const all = node("button", "button secondary", msg("Voir dans Tout ({0})", counts.all));
+        all.type = "button";
+        all.addEventListener("click", () => { selectInventoryView("all"); $("inventory-all").focus(); });
+        empty.append(node("strong", "", msg("Aucune bobine dans cette vue")), all);
+      } else if (filtered) {
+        empty.append(node("strong", "", msg("Aucune bobine ne correspond")), node("span", "", msg("Modifiez la recherche ou effacez les filtres.")));
+      } else if (archived) {
+        empty.append(node("strong", "", msg("Aucune bobine terminée")), node("span", "", msg("Les bobines marquées comme terminées apparaîtront ici.")));
+      } else {
+        empty.append(node("strong", "", msg("Votre inventaire est prêt à être rempli")), node("span", "", canControl() ? msg("Ajoutez une bobine emballée ou lisez un tag RFID pour entrer une bobine au stock.") : msg("Ajoutez une bobine emballée pour préparer son QR, ou consultez les bobines déjà enregistrées.")));
+      }
       container.append(empty);
     } else {
       const table = node("table", "inventory-table");
       const header = node("thead"), headrow = node("tr");
-      for (const text of [msg("BOBINE"), msg("MATIÈRE"), archived ? msg("DERNIER RESTANT CONNU") : msg("RESTANT"), msg("ENTRÉE EN STOCK"), archived ? msg("TERMINÉE LE") : msg("DERNIÈRE LECTURE"), msg("ACTIONS")]) headrow.append(node("th", "", text));
+      const headings = [msg("BOBINE"), msg("MATIÈRE"), archived ? msg("DERNIER RESTANT CONNU") : msg("RESTANT"),
+        msg("ENTRÉE EN STOCK"), archived ? msg("TERMINÉE LE") : msg("DERNIÈRE LECTURE"), msg("ACTIONS")];
+      for (const text of headings) headrow.append(node("th", "", text));
       header.append(headrow); table.append(header);
       const tbody = node("tbody");
+      const warehouse = state.status?.connect_warehouse;
+      const present = new Set(warehouse?.instances);
+      const checkedAt = warehouse && formatDate(warehouse.checked_at);
       for (const item of visible) {
         const row = node("tr");
         const identityCell = node("td");
@@ -825,10 +853,9 @@
         I18n.attribute(identityButton, "aria-label", msg("Détail de {0}", spoolTitle(item)));
         const description = node("span"), heading = node("span", "spool-heading");
         heading.append(node("span", "spool-number", item.spool_number));
-        const warehouse = state.status?.connect_warehouse;
-        if (warehouse?.instances?.includes(item.instance_uuid)) {
-          const label = warehouse.stale ? msg("Prusa Connect : présence à revérifier. Dernière confirmation le {0}.", formatDate(warehouse.checked_at))
-            : msg("Présente dans l’entrepôt Prusa Connect. Vérifiée le {0}.", formatDate(warehouse.checked_at));
+        if (present.has(item.instance_uuid)) {
+          const label = warehouse.stale ? msg("Prusa Connect : présence à revérifier. Dernière confirmation le {0}.", checkedAt)
+            : msg("Présente dans l’entrepôt Prusa Connect. Vérifiée le {0}.", checkedAt);
           const badge = node("span", "spool-connect-icon" + (warehouse.stale ? " stale" : ""));
           badge.setAttribute("role", "img"); I18n.attribute(badge, "aria-label", label); I18n.attribute(badge, "title", label);
           const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), cloud = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -841,12 +868,23 @@
         description.append(heading, node("strong", "", spoolName(item)), node("small", "", item.main?.brand_name || msg("Marque non renseignée")));
         if (item.notes) description.append(node("small", "spool-notes-indicator", msg("Notes disponibles")));
         if (item.rfid_sync_pending) description.append(node("small", "spool-notes-indicator", msg("RFID à actualiser")));
+        if (item.connect_manual_hold) {
+          const warning = node("small", "spool-hold", msg("Suivi Connect suspendu"));
+          warning.id = "connect-hold-" + item.id;
+          identityButton.setAttribute("aria-describedby", warning.id);
+          description.append(warning);
+        }
         description.append(node("span", `status-chip ${item.usage_state === "stock" ? "qr-stock" : "in-stock"}`, usageState(item)), node("small", "", identification(item)));
         identityButton.append(swatch(item.main?.primary_color), description); identityButton.addEventListener("click", () => showDetail(item)); identityCell.append(identityButton);
-        const materialCell = node("td", "", item.main?.material_type == null ? "—" : displayValue("main", "material_type", item.main.material_type));
+        const materialCell = node("td", "inventory-material", item.main?.material_type == null ? "—" : displayValue("main", "material_type", item.main.material_type));
         const weightCell = node("td", "inventory-remaining"); weightCell.append(remainingIndicator(item));
         const dateCell = node("td", "table-date", formatDate(archived ? item.completed_at : item.last_seen_at));
         const arrivalCell = node("td", "table-date", stockDate(item)); arrivalCell.append(node("small", "", stockAge(item)));
+        [materialCell, weightCell, arrivalCell, dateCell].forEach((cell, index) => {
+          const caption = node("span", "inventory-caption", headings[index + 1]);
+          caption.setAttribute("aria-hidden", "true");
+          cell.prepend(caption);
+        });
         const actionCell = node("td");
         const actions = node("div", "table-actions");
         const label = node("button", "button secondary small", msg("Étiquette QR")); label.type = "button";
@@ -854,15 +892,15 @@
         if (item.in_stock && !item.completed_at) {
           const finish = completionButton(item, "button secondary small");
           const remove = node("button", "button secondary small", msg("Retirer")); remove.type = "button";
-          I18n.attribute(remove, "aria-label", msg("Retirer {0} de l’inventaire", spoolName(item)));
-          remove.addEventListener("click", () => task(remove, async () => { await removeInventory(item); notify(msg("Bobine retirée de l’inventaire. Son tag est conservé.")); }));
+          I18n.attribute(remove, "aria-label", msg("Retirer {0} de l’inventaire", spoolTitle(item)));
+          remove.addEventListener("click", () => openSpoolAction("remove", item));
           actions.append(finish, remove);
         }
         actionCell.append(actions); row.append(identityCell, materialCell, weightCell, arrivalCell, dateCell, actionCell); tbody.append(row);
       }
       table.append(tbody); container.append(table);
     }
-    const count = node("span", "inventory-result-count", msg("{0} bobine(s) affichée(s).", visible.length)); container.prepend(count);
+    setText("inventory-result-count", visible.length === 1 ? msg("1 bobine affichée") : msg("{0} bobines affichées", visible.length));
     const unknown = items.length - known.length;
     setText("inventory-footnote", archived ? msg("Archives : {0} bobine{1}. Fiches conservées, de la fin la plus récente à la plus ancienne.", completed.length, completed.length === 1 ? "" : "s") : msg("{0} bobine{1} dans l’inventaire{2}. Le retrait conserve les données du tag.", items.length, items.length === 1 ? "" : "s", unknown ? msg(" · quantité restante inconnue pour {0} bobine{1}", unknown, unknown === 1 ? "" : "s") : ""));
   }
@@ -883,19 +921,26 @@
       }
       if (!options.length) holder.append(node("p", "fine-print", msg("Aucune valeur disponible.")));
     }
-    $("inventory-clear-filters").disabled = !state.inventoryBrands.size && !state.inventoryMaterials.size && !$("inventory-search").value;
   }
-  async function refreshStock() {
+  function selectInventoryView(view) {
+    state.inventoryView = view;
+    renderInventory();
+  }
+  async function refreshStock({recheckConnect = true} = {}) {
+    const epoch = ++state.inventoryEpoch;
+    const revision = state.status?.inventory_revision;
     const response = await api(`/api/inventory?include_removed=true&sort=${encodeURIComponent($("inventory-sort").value)}`);
+    if (epoch !== state.inventoryEpoch || !canBrowse()) return;
     state.inventory = response.items || [];
+    state.inventoryRevision = revision;
     renderLoadedSpools();
     if (state.currentTag) {
       const entry = state.inventory.find((item) => item.uid === state.currentTag.uid && item.instance_uuid === state.currentTag.instance_uuid);
       state.currentTag.inventory = state.currentTag.association_pending ? null : entry || null;
       renderReader();
     }
-    renderInventory();
-    document.dispatchEvent(new CustomEvent("opt-station-inventory-loaded"));
+    renderInventory({updateFacets: true});
+    document.dispatchEvent(new CustomEvent("opt-station-inventory-loaded", {detail: {recheckConnect}}));
     if ($("detail-dialog").open && state.detailItem) {
       const current = state.inventory.find((item) => item.id === state.detailItem.id);
       if (current) showDetail(current);
@@ -911,18 +956,86 @@
   });
   function completionButton(item, className = "button secondary") {
     const button = node("button", className, msg("Marquer comme terminée")); button.type = "button";
-    I18n.attribute(button, "aria-label", msg("Marquer {0} comme terminée", spoolName(item)));
-    button.addEventListener("click", () => task(button, async () => {
-      await post(`/api/inventory/${encodeURIComponent(item.id)}/complete`, {version: item.version});
-      await refreshStock(); notify(msg("Bobine terminée et archivée. Le compteur a été actualisé."));
-    }));
+    I18n.attribute(button, "aria-label", msg("Marquer {0} comme terminée", spoolTitle(item)));
+    button.addEventListener("click", () => openSpoolAction("complete", item));
     return button;
   }
-  async function removeInventory(item) {
-    const response = await post(`/api/inventory/${encodeURIComponent(item.id)}/remove`, {version: item.version});
-    if (state.currentTag?.inventory?.id === item.id) state.currentTag.inventory = {id: item.id, in_stock: false, version: response.version ?? item.version};
-    await refreshStock();
+
+  const spoolActions = {
+    complete: {
+      title: msg("Marquer cette bobine comme terminée ?"),
+      help: msg("La fiche sera archivée et le compteur de bobines consommées augmentera. Cette action est définitive. Le dernier poids connu sera conservé."),
+      confirm: msg("Marquer comme terminée"),
+      success: msg("Bobine terminée et archivée. Le compteur a été actualisé."),
+    },
+    remove: {
+      title: msg("Retirer cette bobine de l’inventaire ?"),
+      help: msg("La bobine quittera la liste sans être comptée comme terminée. Sa fiche et son tag seront conservés."),
+      confirm: msg("Retirer de l’inventaire"),
+      success: msg("Bobine retirée de l’inventaire. Son tag est conservé."),
+    },
+    resume: {
+      title: msg("Reprendre le compteur Connect"),
+      help: msg("Le blocage manuel sera levé. Si le suivi est activé, la prochaine lecture pourra augmenter la consommation. Le tag restera inchangé."),
+      confirm: msg("Reprendre le compteur Connect"),
+      success: msg("Blocage manuel levé. La quantité actuelle est conservée."),
+    },
+  };
+  function canConfirmSpoolAction() {
+    const pending = state.spoolAction;
+    return Boolean(pending && !pending.busy && !pending.failed && canBrowse() && !state.status?.power?.pending
+      && (pending.action !== "resume" || canControl()));
   }
+  function openSpoolAction(action, item) {
+    if (state.spoolAction || !canBrowse() || !item.in_stock || item.completed_at) return;
+    if (action === "resume" && (!canControl() || !item.connect_manual_hold)) return;
+    const copy = spoolActions[action];
+    // Pin the reviewed identity and version even if a background poll replaces the list.
+    state.spoolAction = {action, id: item.id, version: item.version};
+    setText("spool-action-title", copy.title);
+    setText("spool-action-item", spoolTitle(item));
+    setText("spool-action-help", copy.help);
+    setText("spool-action-confirm", copy.confirm);
+    $("spool-action-confirm").className = action === "resume" ? "button primary" : "button danger";
+    $("spool-action-error").hidden = true;
+    syncControls();
+    $("spool-action-dialog").showModal();
+  }
+  function closeSpoolAction() {
+    state.spoolAction = null;
+    if ($("spool-action-dialog").open) $("spool-action-dialog").close();
+    setText("spool-action-item", "");
+    setText("spool-action-error", "");
+  }
+  async function confirmSpoolAction() {
+    if (!canConfirmSpoolAction()) return;
+    const pending = state.spoolAction, id = encodeURIComponent(pending.id);
+    const path = pending.action === "resume" ? `/api/printer/connect/resume/${id}` : `/api/inventory/${id}/${pending.action}`;
+    pending.busy = true; syncControls();
+    try {
+      const result = await post(path, {version: pending.version});
+      if (state.spoolAction !== pending) return;
+      if (state.currentTag?.inventory?.id === pending.id) {
+        state.currentTag.inventory = pending.action === "resume" ? result.item : result;
+        renderReader();
+      }
+      closeSpoolAction();
+      notify(spoolActions[pending.action].success);
+    } catch (error) {
+      if (state.spoolAction !== pending) return;
+      pending.failed = true;
+      setText("spool-action-error", I18n.message(error.message));
+      $("spool-action-error").hidden = false;
+    } finally { pending.busy = false; syncControls(); }
+    // Reconcile after conflicts or an interrupted response. Only the read is retried.
+    if (canBrowse()) await refreshStock({recheckConnect: pending.action !== "resume"});
+  }
+  $("spool-action-cancel").addEventListener("click", closeSpoolAction);
+  $("spool-action-dialog").addEventListener("cancel", event => {
+    event.preventDefault();
+    if (!state.spoolAction?.busy) closeSpoolAction();
+  });
+  $("spool-action-confirm").addEventListener("click", () => task(null, confirmSpoolAction));
   function showDetail(item) {
     state.detailItem = item;
     setText("detail-title", spoolTitle(item));
@@ -936,6 +1049,16 @@
     content.append(summary, node("p", "mono muted", item.uid || ""));
     if (item.label_state === "rfid") content.append(node("p", "notice", msg("Un tag RFID existe déjà pour cette bobine.")));
     if (item.rfid_sync_pending) content.append(node("p", "notice", msg("Les corrections de cette fiche sont locales. Le tag RFID reste inchangé. Une nouvelle lecture conserve ces corrections ; recréez le tag pour les y reporter.")));
+    if (item.connect_manual_hold) {
+      const hold = node("div", "notice warning spool-hold-detail", msg("Une correction manuelle suspend la mise à jour des quantités depuis Prusa Connect."));
+      if (canControl()) {
+        const resume = node("button", "button secondary", msg("Reprendre le compteur Connect"));
+        resume.type = "button";
+        resume.addEventListener("click", () => openSpoolAction("resume", item));
+        hold.append(resume);
+      }
+      content.append(hold);
+    }
     if (item.completed_at) {
       const ended = node("div"); ended.append(node("span", "", msg("Terminée le")), node("strong", "", formatDate(item.completed_at))); summary.append(ended);
       content.append(node("p", "fine-print", msg("Fiche archivée : les dernières données connues sont conservées. Le tag RFID reste inchangé.")));
@@ -978,7 +1101,7 @@
       const prepare = node("button", "button primary", item.label_state === "rfid" ? msg("Recréer le tag RFID") : msg("Créer le tag RFID")); prepare.type = "button";
       prepare.addEventListener("click", () => task(prepare, () => prepareInventoryTag(item))); actions.append(prepare);
     }
-    if (!item.completed_at) actions.append(completionButton(item));
+    if (item.in_stock && !item.completed_at) actions.append(completionButton(item));
     content.append(actions);
     const fields = $("detail-fields") || node("div", "field-tables"); renderFieldTables(fields, item);
     if (!$("detail-fields")) content.append(fields);
@@ -1007,7 +1130,10 @@
     setText("spool-remaining-reference", initial == null ? msg("Le poids initial est inconnu. Renseignez le poids net initial réel pour calculer la consommation.") :
       actual != null || !draft.nominal ? msg("Poids net initial de référence : {0} g (réel).", numberFormat.format(initial)) :
       msg("Référence nominale : {0} g. La consommation recalculée reste estimée.", numberFormat.format(initial)));
-    setText("spool-remaining-preview", amount != null && Number.isFinite(amount) && amount >= 0 && Number.isFinite(initial) && initial >= amount ?
+    const valid = Number.isFinite(amount) && amount >= 0 && Number.isFinite(initial) && initial >= amount;
+    $("spool-remaining-hold").hidden = !valid || item.main?.material_class !== "FFF" || item.connect_manual_hold ||
+      (Number.isFinite(item.aux?.consumed_weight) && Math.abs(initial - amount - item.aux.consumed_weight) < 1e-9);
+    setText("spool-remaining-preview", valid ?
       msg("Consommation après enregistrement : {0} g.", numberFormat.format(initial - amount)) : "");
     setText("spool-remaining-result", draft.version !== item.version ? msg("Cette fiche a changé. Vos valeurs sont conservées ; rechargez la quantité avant de l’enregistrer.") : draft.message || "");
     syncControls();
@@ -1048,6 +1174,7 @@
     try {
       const response = await api("/api/inventory/notes");
       if (!canBrowse()) return;
+      state.notesRevision = response.revision;
       if (!force && state.inventoryNotesDirty) {
         if (response.revision !== state.inventoryNotes?.revision) setText("inventory-notes-result", msg("Le carnet a changé ailleurs. Votre saisie est conservée. Rechargez les notes pour consulter la dernière version."));
         return;
@@ -1061,7 +1188,9 @@
     if (!state.inventoryNotes || state.inventoryNotesBusy) return;
     state.inventoryNotesBusy = true; syncControls();
     try {
-      state.inventoryNotes = await api("/api/inventory/notes", {method: "PUT", body: {text: $("inventory-notes").value, revision: state.inventoryNotes.revision}});
+      const saved = await api("/api/inventory/notes", {method: "PUT", body: {text: $("inventory-notes").value, revision: state.inventoryNotes.revision}});
+      if (!canBrowse()) return;
+      state.inventoryNotes = saved; state.notesRevision = saved.revision;
       state.inventoryNotesDirty = false;
       setText("inventory-notes-result", notesSavedText(state.inventoryNotes.updated_at));
       notify(msg("Carnet commun enregistré sur la station."));
@@ -1078,18 +1207,25 @@
     setText("spool-notes-result", draft.dirty && item.notes_revision !== draft.revision ? msg("Ces notes ont changé ailleurs. Votre saisie est conservée. Rechargez les notes pour consulter la dernière version.") : draft.dirty ? msg("Modifications non enregistrées.") : notesSavedText(item.notes_updated_at));
     syncControls();
   }
-  async function saveSpoolNotes() {
+  async function updateSpoolNotes(save) {
     const item = state.detailItem, draft = item && state.spoolNotesDrafts.get(item.id);
-    if (!draft || draft.busy) return;
+    if (!canBrowse() || !draft || draft.busy) return;
     draft.busy = true; syncControls();
+    const active = () => canBrowse() && $("detail-dialog").open && state.detailItem?.id === item.id;
     try {
-      const updated = await api(`/api/inventory/${encodeURIComponent(item.id)}/notes`, {method: "PUT", body: {text: draft.text, revision: draft.revision}});
-      state.spoolNotesDrafts.delete(item.id);
-      state.detailItem = updated;
-      renderSpoolNotes(updated, true);
-      await refreshStock();
-      notify(msg("Notes de la bobine enregistrées."));
-    } catch (error) { setText("spool-notes-result", error.message); throw error; }
+      const path = `/api/inventory/${encodeURIComponent(item.id)}`;
+      const updated = save ? await api(path + "/notes", {method: "PUT", body: {text: draft.text, revision: draft.revision}}) : await api(path);
+      if (!canBrowse() || state.spoolNotesDrafts.get(item.id) !== draft) return;
+      if (save) state.spoolNotesDrafts.delete(item.id);
+      if (active()) {
+        state.detailItem = updated;
+        renderSpoolNotes(updated, true);
+      }
+      if (save) {
+        await refreshStock({recheckConnect: false});
+        notify(msg("Notes de la bobine enregistrées."));
+      }
+    } catch (error) { if (active()) setText("spool-notes-result", error.message); throw error; }
     finally { draft.busy = false; syncControls(); }
   }
 
@@ -1140,7 +1276,11 @@
     syncControls();
   }
   async function refreshFavorites() {
-    const response = await api("/api/favorites"); state.favorites = response.items || [];
+    const revision = state.status?.library_revision;
+    const response = await api("/api/favorites");
+    if (!canBrowse()) return;
+    state.favorites = response.items || [];
+    state.libraryRevision = revision;
     const exists = (id) => state.favorites.some((item) => item.id === id);
     if (state.sourceFavorite && !exists(state.sourceFavorite)) state.sourceFavorite = null;
     // Keep entered spool data when a template disappears in another client.
@@ -1438,7 +1578,7 @@
   $("packaged-camera").addEventListener("click", (event) => task(event.currentTarget, async () => {
     state.cameraTarget = "stock"; $("camera-dialog").showModal(); await beginCamera();
   }));
-  $("inventory-sort").addEventListener("change", () => task(null, refreshStock));
+  $("inventory-sort").addEventListener("change", () => task(null, () => refreshStock({recheckConnect: false})));
   $("label-print").addEventListener("click", (event) => task(event.currentTarget, printLabel));
   $("label-prepare").addEventListener("click", (event) => task(event.currentTarget, prepareLabelTag));
   $("label-restore").addEventListener("click", (event) => task(event.currentTarget, async () => {
@@ -1586,11 +1726,18 @@
     showTab("write"); notify(msg("Proposition IA chargée. Vérifiez et complétez les données propres à la bobine."));
   });
 
-  document.querySelectorAll("[data-tab]").forEach((button) => {
+  const tabButtons = [...document.querySelectorAll(".tab[data-tab]")];
+  if (tabButtons.length) {
+    const narrow = window.matchMedia("(max-width: 850px)");
+    const orient = () => tabButtons[0].parentElement.setAttribute("aria-orientation", narrow.matches ? "horizontal" : "vertical");
+    narrow.addEventListener("change", orient);
+    orient();
+  }
+  tabButtons.forEach((button) => {
     button.addEventListener("click", () => showTab(button.dataset.tab));
     button.addEventListener("keydown", (event) => {
       if (!["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
-      const tabs = [...document.querySelectorAll("[data-tab]")].filter((tab) => !tab.disabled);
+      const tabs = tabButtons.filter((tab) => !tab.disabled);
       const index = tabs.indexOf(button);
       let next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (["ArrowDown", "ArrowRight"].includes(event.key) ? 1 : -1) + tabs.length) % tabs.length;
       event.preventDefault(); showTab(tabs[next].dataset.tab, true);
@@ -1621,31 +1768,27 @@
     if (draft) { draft.text = $("spool-notes").value; draft.dirty = draft.text !== draft.originalText; }
     setText("spool-notes-result", draft?.dirty ? msg("Modifications non enregistrées.") : notesSavedText(state.detailItem?.notes_updated_at)); syncControls();
   });
-  $("spool-notes-form").addEventListener("submit", (event) => { event.preventDefault(); task($("spool-notes-save"), saveSpoolNotes); });
-  $("spool-notes-reload").addEventListener("click", (event) => task(event.currentTarget, async () => {
-    if (!state.detailItem) return;
-    const item = await api(`/api/inventory/${encodeURIComponent(state.detailItem.id)}`);
-    state.detailItem = item; renderSpoolNotes(item, true);
-  }));
-  $("inventory-clear-filters").addEventListener("click", () => { state.inventoryBrands.clear(); state.inventoryMaterials.clear(); $("inventory-search").value = ""; renderInventory(); });
-  $("inventory-search").addEventListener("input", renderInventory);
+  $("spool-notes-form").addEventListener("submit", (event) => { event.preventDefault(); task($("spool-notes-save"), () => updateSpoolNotes(true)); });
+  $("spool-notes-reload").addEventListener("click", (event) => task(event.currentTarget, () => updateSpoolNotes(false)));
+  $("inventory-clear-filters").addEventListener("click", () => { state.inventoryBrands.clear(); state.inventoryMaterials.clear(); $("inventory-search").value = ""; renderInventory({updateFacets: true}); });
+  $("inventory-search").addEventListener("input", () => renderInventory());
   $("inventory-last-spool").addEventListener("click", () => {
     const lastSpool = $("inventory-list").querySelector("tbody tr:last-child .spool-cell");
     if (!lastSpool) return;
     lastSpool.scrollIntoView({behavior: "instant", block: "center", inline: "nearest"});
     lastSpool.focus({preventScroll: true});
   });
-  for (const [id, view] of [["inventory-all", "all"], ["inventory-stock", "stock"], ["inventory-production", "production"], ["inventory-archives", "completed"]]) {
-    $(id).addEventListener("click", () => { state.inventoryView = view; renderInventory(); });
+  for (const [id, view] of inventoryViews) {
+    $(id).addEventListener("click", () => selectInventoryView(view));
   }
   $("inventory-toggle").addEventListener("click", (event) => task(event.currentTarget, async () => {
     const tag = state.currentTag;
     if (!tag) return;
     if (tag.inventory?.in_stock) {
-      await removeInventory(tag.inventory); notify(msg("Bobine retirée du stock. Le tag reste inchangé."));
+      openSpoolAction("remove", tag.inventory);
     } else {
       const entry = await post("/api/inventory/add", {expected_uid: tag.uid, expected_revision: tag.revision});
-      tag.inventory = {id: entry.id, version: entry.version, in_stock: true};
+      tag.inventory = entry;
       await refreshStock(); notify(msg("Bobine ajoutée à l’inventaire."));
     }
     renderReader();
@@ -1730,23 +1873,30 @@
   document.addEventListener("opt-station-language", () => {
     numberFormat = new Intl.NumberFormat(I18n.locale(), {maximumFractionDigits: 2});
     if (!state.status) return;
-    renderStatus(); renderReader(); renderEditorNote(); renderInventory(); renderFavorites(); renderLoadedSpools();
+    renderStatus(); renderReader(); renderEditorNote(); renderInventory({updateFacets: true}); renderFavorites(); renderLoadedSpools();
     if ($("detail-dialog").open && state.detailItem) showDetail(state.detailItem);
   });
 
   document.addEventListener("opt-station-library-changed", () => task(null, refreshFavorites));
 
+  let statusRefreshPending = false;
   async function start() {
+    statusRefreshPending = true;
     syncControls();
     try {
       const status = await api("/api/status");
+      if (state.startupErrorTimer !== null && state.startupErrorTimer === state.toastTimer) {
+        clearTimeout(state.toastTimer);
+        $("toast").hidden = true;
+      }
+      state.startupErrorTimer = null;
       state.status = status;
       renderStatus();
       state.previousRemoteAccess = canBrowse();
       if (!canBrowse()) return;
       state.schema = await api("/api/schema");
       setEditorMode("create");
-      await Promise.all([refreshStock(), refreshFavorites(), refreshSimulator(), refreshInventoryNotes()]);
+      await Promise.all([refreshStock({recheckConnect: false}), refreshFavorites(), refreshSimulator(), refreshInventoryNotes()]);
       if (!status.power?.pending && canControl() && status.reader?.connected && status.reader?.present) await scan();
     } catch (error) {
       setText("station-label", msg("Connexion interrompue"));
@@ -1754,36 +1904,47 @@
       setText("configuration-hardware-message", msg("Actualisez après avoir vérifié que l’application est démarrée."));
       setText("reader-status", msg("Station injoignable"));
       notify(error.message, true);
-    }
+      state.startupErrorTimer = state.toastTimer;
+    } finally { statusRefreshPending = false; }
   }
   start();
-  let statusRefreshPending = false;
-  const statusRefresh = setInterval(async () => {
-    if (!state.status || statusRefreshPending || document.visibilityState !== "visible") return;
+  async function refreshStatus() {
+    if (statusRefreshPending || document.visibilityState !== "visible") return;
+    if (!state.status || (canBrowse() && !state.schema.main.length)) return start();
     statusRefreshPending = true;
     try {
       const next = await api("/api/status");
       if (next.mode !== state.status.mode) return;
-      const libraryChanged = next.library_revision !== state.status.library_revision;
+      // A revision is acknowledged only after the corresponding data was fetched.
+      // A failed read can therefore recover on the next poll without another edit.
+      const libraryChanged = next.library_revision !== state.libraryRevision;
       const completedChanged = next.completed_spools_count !== state.status.completed_spools_count;
-      const inventoryChanged = next.inventory_revision !== state.status.inventory_revision;
+      const inventoryChanged = next.inventory_revision !== state.inventoryRevision;
       const warehouseChanged = JSON.stringify(next.connect_warehouse) !== JSON.stringify(state.status.connect_warehouse);
-      const notesChanged = next.inventory_notes_revision !== state.status.inventory_notes_revision;
+      const notesChanged = next.inventory_notes_revision !== state.notesRevision;
       if (!next.reader?.connected || (state.status.reader?.present && !next.reader?.present)) invalidatePreview();
       state.status = next;
       renderStatus();
-      if (libraryChanged && canBrowse()) await refreshFavorites();
-      if ((completedChanged || inventoryChanged) && canBrowse()) await refreshStock();
-      else if (warehouseChanged && canBrowse()) renderInventory();
-      if (notesChanged && canBrowse()) await refreshInventoryNotes();
       if (state.previousRemoteAccess === false && canBrowse()) {
         state.schema = await api("/api/schema");
         setEditorMode("create");
-        await Promise.all([refreshStock(), refreshFavorites(), refreshSimulator(), refreshConfiguration(), refreshInventoryNotes()]);
+        await Promise.all([refreshStock({recheckConnect: false}), refreshFavorites(), refreshSimulator(), refreshConfiguration(), refreshInventoryNotes()]);
+      } else if (canBrowse()) {
+        if (libraryChanged) await refreshFavorites();
+        if (completedChanged || inventoryChanged) await refreshStock({recheckConnect: false});
+        else if (warehouseChanged) renderInventory();
+        if (notesChanged) await refreshInventoryNotes();
       }
       state.previousRemoteAccess = canBrowse();
     } catch { document.dispatchEvent(new CustomEvent("opt-station-offline")); }
     finally { statusRefreshPending = false; }
-  }, 5000);
+  }
+  let statusRefresh = setInterval(refreshStatus, 5000);
   window.addEventListener("pagehide", () => clearInterval(statusRefresh));
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) {
+      statusRefresh = setInterval(refreshStatus, 5000);
+      void refreshStatus();
+    }
+  });
 })();

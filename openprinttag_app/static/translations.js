@@ -1,6 +1,20 @@
 "use strict";
 // English UI messages. Canonical field names and user data are never translated.
 window.OPT_EN = Object.freeze({
+  "Voir dans Tout ({0})": "View in All ({0})",
+  "Aucune bobine dans cette vue": "No spools in this view",
+  "Modifiez la recherche ou effacez les filtres.": "Change your search or clear the filters.",
+  "Suivi Connect suspendu": "Connect tracking paused",
+  "1 bobine affichée": "1 spool shown",
+  "{0} bobines affichées": "{0} spools shown",
+  "Marquer cette bobine comme terminée ?": "Mark this spool as finished?",
+  "La fiche sera archivée et le compteur de bobines consommées augmentera. Cette action est définitive. Le dernier poids connu sera conservé.": "This spool will be archived and counted as finished. This cannot be undone. The last known weight will be kept.",
+  "Retirer cette bobine de l’inventaire ?": "Remove this spool from inventory?",
+  "La bobine quittera la liste sans être comptée comme terminée. Sa fiche et son tag seront conservés.": "The spool will leave the list without being counted as finished. Its record and tag will be kept.",
+  "Le blocage manuel sera levé. Si le suivi est activé, la prochaine lecture pourra augmenter la consommation. Le tag restera inchangé.": "The manual hold will be lifted. If tracking is enabled, the next reading may increase the recorded consumption. The tag will stay unchanged.",
+  "Blocage manuel levé. La quantité actuelle est conservée.": "Manual hold lifted. The current amount has been kept.",
+  "Une correction manuelle suspend la mise à jour des quantités depuis Prusa Connect.": "A manual correction has paused quantity updates from Prusa Connect.",
+  "Modifier la consommation suspend le suivi automatique de cette bobine par Prusa Connect. Vous pourrez le reprendre depuis sa fiche.": "Changing consumption will pause automatic updates from Prusa Connect for this spool. You can resume them from its details.",
   "Accès complet requis pour vérifier Prusa Connect.": "Full access is required to check Prusa Connect.",
   "Vérification de l’entrepôt Prusa Connect…": "Checking the Prusa Connect warehouse…",
   "Prusa Connect indisponible · présence des bobines à vérifier.": "Prusa Connect unavailable · spool presence needs checking.",

@@ -64,6 +64,8 @@
   }
   function invalidateSummary() {
     summaryEpoch++; summary = null; summaryPhase = "unchecked"; summaryAttempt = 0;
+    // A previous inventory or access context must not supply a new confirmation.
+    summaryRequest = null;
     renderSummary();
   }
   async function refreshSummary() {
@@ -217,7 +219,12 @@
     }
     void refreshSummary();
   });
-  document.addEventListener("opt-station-inventory-loaded", () => { invalidateSummary(); void refreshSummary(); });
+  document.addEventListener("opt-station-inventory-loaded", event => {
+    // Sorting, revisiting the tab and passive polls shouldn't invalidate the
+    // initial request or repeatedly query Connect during an active print.
+    if (event?.detail?.recheckConnect !== false) invalidateSummary();
+    void refreshSummary();
+  });
   document.addEventListener("opt-station-tab", () => void refreshSummary());
   document.addEventListener("visibilitychange", () => void refreshSummary());
   document.addEventListener("opt-station-offline", () => {

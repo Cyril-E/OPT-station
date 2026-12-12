@@ -9,13 +9,46 @@
     }
     return [...unique].sort((a, b) => a[1].localeCompare(b[1], "fr"));
   }
-  function matches(item, view, brands, materials) {
-    if (!item.in_stock && !item.completed_at) return false;
-    if (view === "completed" && !item.completed_at) return false;
-    if (view === "stock" && (!item.in_stock || item.completed_at || item.usage_state !== "stock")) return false;
-    if (view === "production" && (!item.in_stock || item.completed_at || item.usage_state !== "in_service")) return false;
-    return (!brands.size || brands.has(key(item.main?.brand_name))) &&
-      (!materials.size || materials.has(key(item.main?.material_type)));
+  function groupOf(item, brands, materials) {
+    if (brands.size && !brands.has(key(item.main?.brand_name))) return null;
+    if (materials.size && !materials.has(key(item.main?.material_type))) return null;
+    if (item.completed_at) return "completed";
+    if (!item.in_stock) return null;
+    return item.usage_state === "stock" ? "stock" : item.usage_state === "in_service" ? "production" : "all";
   }
-  window.OPT_INVENTORY_FILTERS = {values, matches};
+  function matches(item, view, brands, materials) {
+    const group = groupOf(item, brands, materials);
+    return Boolean(group && (view === "all" || view === group));
+  }
+  const normalize = value => key(value).normalize("NFD").replace(/\p{M}/gu, "");
+  function searchPredicate(search) {
+    const query = normalize(search);
+    if (!query) return () => true;
+    // A reference in another spool's notes must never count as a number match.
+    if (/^b\d{1,18}$/.test(query)) {
+      const id = "b" + query.slice(1).replace(/^0+(?=\d)/, "").padStart(4, "0");
+      return item => key(item.spool_number) === id;
+    }
+    const words = query.split(/\s+/);
+    return item => {
+      const text = normalize([item.spool_number, item.notes, item.uid,
+        ...Object.values(item.main || {}), ...Object.values(item.aux || {})].join(" "));
+      return words.every(word => text.includes(word));
+    };
+  }
+  function select(items, view, brands, materials, search) {
+    const found = searchPredicate(search);
+    const counts = {production: 0, stock: 0, completed: 0, all: 0};
+    const visible = [];
+    for (const item of items) {
+      const group = groupOf(item, brands, materials);
+      if (!group || !found(item)) continue;
+      if (group !== "all") counts[group]++;
+      counts.all++;
+      if (view === "all" || view === group) visible.push(item);
+    }
+    if (view === "completed") visible.sort((a, b) => b.completed_at.localeCompare(a.completed_at));
+    return {visible, counts};
+  }
+  window.OPT_INVENTORY_FILTERS = {values, matches, select};
 })();

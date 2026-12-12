@@ -7,14 +7,12 @@ La suite de la version **v0.24.1** comprend **896 tests réussis sur Mac**, avec
 Depuis les sources, avec les dépendances de test installées :
 
 ```sh
-.venv/bin/python -m pytest -q
-node tests/interface_i18n.cjs
-node tests/interface_notifications.cjs
-node tests/interface_updates.cjs
-node tests/interface_assistant.cjs
-node tests/interface_inventory_filters.cjs
-node tests/interface_photos.cjs
-node tests/interface_chatgpt.cjs
+(
+  set -e
+  .venv/bin/python -m pytest -q
+  for script in openprinttag_app/static/*.js; do node --check "$script"; done
+  for suite in tests/interface_*.cjs; do node "$suite"; done
+)
 ```
 
 Le test réel de passerelle utilise Caddy. Si ce binaire n’est pas dans le PATH, indiquer son emplacement :

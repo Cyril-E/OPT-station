@@ -1,6 +1,20 @@
 "use strict";
 // German UI messages. User data and canonical RFID values stay unchanged.
 window.OPT_DE = Object.freeze({
+  "Voir dans Tout ({0})": "Unter Alle anzeigen ({0})",
+  "Aucune bobine dans cette vue": "Keine Spulen in dieser Ansicht",
+  "Modifiez la recherche ou effacez les filtres.": "Suche ändern oder Filter zurücksetzen.",
+  "Suivi Connect suspendu": "Connect-Abgleich pausiert",
+  "1 bobine affichée": "1 Spule angezeigt",
+  "{0} bobines affichées": "{0} Spulen angezeigt",
+  "Marquer cette bobine comme terminée ?": "Diese Spule als aufgebraucht markieren?",
+  "La fiche sera archivée et le compteur de bobines consommées augmentera. Cette action est définitive. Le dernier poids connu sera conservé.": "Die Spule wird archiviert und als aufgebraucht gezählt. Dies lässt sich nicht rückgängig machen. Das letzte bekannte Gewicht bleibt erhalten.",
+  "Retirer cette bobine de l’inventaire ?": "Diese Spule aus dem Bestand entfernen?",
+  "La bobine quittera la liste sans être comptée comme terminée. Sa fiche et son tag seront conservés.": "Die Spule wird aus der Liste entfernt, ohne als aufgebraucht zu zählen. Eintrag und Tag bleiben erhalten.",
+  "Le blocage manuel sera levé. Si le suivi est activé, la prochaine lecture pourra augmenter la consommation. Le tag restera inchangé.": "Die manuelle Sperre wird aufgehoben. Bei aktivem Abgleich kann die nächste Abfrage den erfassten Verbrauch erhöhen. Der Tag bleibt unverändert.",
+  "Blocage manuel levé. La quantité actuelle est conservée.": "Manuelle Sperre aufgehoben. Die aktuelle Menge bleibt erhalten.",
+  "Une correction manuelle suspend la mise à jour des quantités depuis Prusa Connect.": "Eine manuelle Korrektur hat den Mengenabgleich mit Prusa Connect angehalten.",
+  "Modifier la consommation suspend le suivi automatique de cette bobine par Prusa Connect. Vous pourrez le reprendre depuis sa fiche.": "Eine Verbrauchsänderung unterbricht den automatischen Abgleich dieser Spule mit Prusa Connect. In den Spulendetails können Sie ihn wieder aufnehmen.",
   "Accès complet requis pour vérifier Prusa Connect.": "Vollzugriff ist erforderlich, um Prusa Connect zu prüfen.",
   "Vérification de l’entrepôt Prusa Connect…": "Prusa-Connect-Lager wird geprüft…",
   "Prusa Connect indisponible · présence des bobines à vérifier.": "Prusa Connect nicht verfügbar · Spulenbestand muss geprüft werden.",
