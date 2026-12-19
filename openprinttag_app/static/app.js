@@ -1727,6 +1727,7 @@
   });
 
   const tabButtons = [...document.querySelectorAll(".tab[data-tab]")];
+  $("header-printer-open").addEventListener("click", () => showTab("printer", true));
   if (tabButtons.length) {
     const narrow = window.matchMedia("(max-width: 850px)");
     const orient = () => tabButtons[0].parentElement.setAttribute("aria-orientation", narrow.matches ? "horizontal" : "vertical");

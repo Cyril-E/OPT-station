@@ -33,10 +33,13 @@
   <div class="app-shell">
     <aside class="sidebar">
       <a data-i18n-attrs="aria-label" class="brand" href="/" aria-label="OPT Station, accueil"><span class="brand-mark" aria-hidden="true">◎</span><span>OPT<span class="brand-light"> Station</span><small data-i18n>LE COMPAGNON DE VOS BOBINES</small></span></a>
-      <div id="header-printer-progress" class="header-printer-progress" role="status" aria-live="polite" hidden>
-        <div class="header-printer-line"><span id="header-printer-state"></span><strong id="header-printer-percent"></strong></div>
-        <progress id="header-printer-meter" max="100" data-i18n-attrs="aria-label" aria-label="Avancement de l’impression"></progress>
-        <small id="header-printer-note" hidden></small>
+      <div id="header-printer-progress" class="header-printer-progress" hidden>
+        <div role="status" aria-live="polite">
+          <div class="header-printer-line"><span id="header-printer-state"></span><strong id="header-printer-percent"></strong></div>
+          <progress id="header-printer-meter" max="100" data-i18n-attrs="aria-label" aria-label="Avancement de l’impression"></progress>
+          <small id="header-printer-note" hidden></small>
+        </div>
+        <button id="header-printer-open" class="header-printer-open" type="button" aria-controls="panel-printer" data-i18n-attrs="aria-label title" aria-label="Ouvrir la rubrique Imprimante" title="Ouvrir la rubrique Imprimante"><span aria-hidden="true">↗</span></button>
       </div>
       <div data-i18n class="workspace-label">VOTRE ATELIER</div>
       <nav data-i18n-attrs="aria-label" class="tabs" role="tablist" aria-label="Fonctions principales" aria-orientation="vertical">

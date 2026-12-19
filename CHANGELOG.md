@@ -1,5 +1,11 @@
 # Versions publiques
 
+## v0.27.0-rc.11 — 19 décembre 2026
+
+La carte **Impression en cours** ouvre directement la rubrique **Imprimante**. Toute sa surface, y compris la barre d’avancement, est cliquable. Le raccourci fonctionne au toucher, à la souris et au clavier.
+
+**Test validé sur l’écran tactile du Raspberry Pi** pendant une impression réelle.
+
 ## v0.27.0-rc.10 — 12 décembre 2026
 
 ### Inventaire et écran tactile

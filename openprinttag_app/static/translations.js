@@ -721,6 +721,7 @@ window.OPT_EN = Object.freeze({
   "Aperçu de la pièce imprimée": "Printed part preview",
   "Avancement": "Progress",
   "Avancement de l’impression": "Print progress",
+  "Ouvrir la rubrique Imprimante": "Open the Printer tab",
   "Temps écoulé": "Elapsed time",
   "Temps restant estimé": "Estimated time remaining",
   "Fin estimée": "Estimated finish",

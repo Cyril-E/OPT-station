@@ -721,6 +721,7 @@ window.OPT_ES = Object.freeze({
   "Aperçu de la pièce imprimée": "Vista previa de la pieza",
   "Avancement": "Progreso",
   "Avancement de l’impression": "Progreso de impresión",
+  "Ouvrir la rubrique Imprimante": "Abrir la pestaña Impresora",
   "Temps écoulé": "Tiempo transcurrido",
   "Temps restant estimé": "Tiempo restante estimado",
   "Fin estimée": "Finalización estimada",

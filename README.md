@@ -27,7 +27,7 @@ Une valeur inconnue reste inconnue. Le poids nominal, le poids réellement mesur
 
 ## Version et état du projet
 
-La **v0.27.0-rc.10** améliore l’inventaire tactile, la recherche et la reprise du suivi des quantités depuis Prusa Connect. [Préversion GitHub](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.10)
+La **[v0.27.0-rc.11](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.11)** est disponible en préversion.
 
 L’installation en une commande comprend le contrôleur Matter autonome, HTTPS, le démarrage en plein écran et le service de mise à jour sur Raspberry Pi OS 64 bits Trixie. Les sources complètes et leur empreinte SHA-256 sont disponibles sur la page de la version.
 
@@ -38,6 +38,10 @@ La [procédure HTTPS](docs/31-https-local.md) installe des certificats propres �
 La version comprend les [notifications Chrome](docs/32-notifications-imprimante.md) de fin d’impression et d’intervention, avec un onglet ouvert en arrière-plan et des réglages propres à chaque navigateur.
 
 ## Nouveautés
+
+### [v0.27.0-rc.11 — Raccourci Impression en cours](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.11)
+
+- Un appui sur la carte **Impression en cours** ouvre la rubrique **Imprimante**. Le raccourci a été validé sur l’écran tactile du Pi. [Notes détaillées](CHANGELOG.md)
 
 ### [v0.27.0-rc.10 — Inventaire tactile et suivi des bobines](https://github.com/Cyril-E/OPT-station/releases/tag/v0.27.0-rc.10)
 

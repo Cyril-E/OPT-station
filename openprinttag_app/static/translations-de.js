@@ -721,6 +721,7 @@ window.OPT_DE = Object.freeze({
   "Aperçu de la pièce imprimée": "Bauteilvorschau",
   "Avancement": "Fortschritt",
   "Avancement de l’impression": "Druckfortschritt",
+  "Ouvrir la rubrique Imprimante": "Drucker-Registerkarte öffnen",
   "Temps écoulé": "Verstrichene Zeit",
   "Temps restant estimé": "Geschätzte Restzeit",
   "Fin estimée": "Geschätztes Ende",
