@@ -496,13 +496,38 @@ class TagImage:
         _check_mass_total(main, aux)
         main_encoded = _encode_map(_wire_map("main", main), number_types=_number_types("main"))
         aux_encoded = _encode_map(_wire_map("aux", aux), indefinite=True, number_types=_number_types("aux"))
+        return cls._pack(uid, main_encoded, aux_encoded, capacity)
+
+    def copy_for(self, uid: str, capacity: int) -> "TagImage":
+        uid = normalize_uid(uid)
+        if uid == self.uid:
+            raise DomainError("Présentez un tag différent du tag source.")
+        if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity % 8 or not 96 <= capacity <= 1024:
+            raise DomainError("La capacité de ce tag de destination n’est pas prise en charge.")
+        if self._meta.keys() - {0, 1, 2, 3}:
+            raise DomainError("Les métadonnées de ce tag source ne peuvent pas être copiées intégralement.")
+        main = dict(self._maps["main"])
+        fields = _definitions()["main"]
+        main[fields["instance_uuid"]["key"]] = uuid.uuid4().bytes
+        main.pop(fields["brand_specific_instance_id"]["key"], None)
+        main.pop(fields["write_protection"]["key"], None)
+        main_encoded = _encode_map(main)
+        if "aux" in self.regions:
+            start = self.payload_offset + self.regions["aux"][0]
+            aux_encoded = self._image[start:start + self._used["aux"]]
+        else:
+            aux_encoded = _encode_map({}, indefinite=True)
+        return type(self)._pack(uid, main_encoded, aux_encoded, capacity, aux_size=max(32, len(aux_encoded)))
+
+    @classmethod
+    def _pack(cls, uid: str, main_encoded: bytes, aux_encoded: bytes, capacity: int, aux_size: int = 32) -> "TagImage":
         tlv_header_size = 4 if capacity - 7 > 254 else 2
         message_length = capacity - 4 - tlv_header_size - 1
         short_payload_size = message_length - 3 - len(MIME_TYPE)
         short = short_payload_size <= 255
         payload_size = message_length - (3 if short else 6) - len(MIME_TYPE)
         payload_offset = 4 + tlv_header_size + (3 if short else 6) + len(MIME_TYPE)
-        aux_start = payload_size - 32
+        aux_start = payload_size - aux_size
         aux_start -= (payload_offset + aux_start) % 4
         metadata = _encode_map({2: aux_start})
         main_capacity = aux_start - len(metadata)
@@ -510,7 +535,7 @@ class TagImage:
         if main_capacity < 1 or aux_capacity < 16:
             raise DomainError("La capacité choisie ne permet pas ce profil Main/Aux.")
         if len(main_encoded) > main_capacity or len(aux_encoded) > aux_capacity:
-            raise DomainError("Les données ne tiennent pas dans les régions du tag simulé.")
+            raise DomainError("Les données ne tiennent pas dans les régions du tag.")
         payload = bytearray(payload_size)
         payload[:len(metadata)] = metadata
         payload[len(metadata):len(metadata) + len(main_encoded)] = main_encoded

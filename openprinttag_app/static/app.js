@@ -7,7 +7,7 @@
   const $ = (id) => document.getElementById(id);
   const state = {
     status: null, schema: {main: [], aux: []}, currentTag: null,
-    editorTag: null, editorMode: "create", preview: null, previewEpoch: 0, reuseConfirmed: false,
+    editorTag: null, editorMode: "create", preview: null, previewEpoch: 0, reuseConfirmed: false, copySource: null, erasePreview: null,
     inventory: [], inventoryView: "production", inventoryBrands: new Set(), inventoryMaterials: new Set(), favorites: [], editingFavorite: null, deletingFavorite: null, lastRead: null,
     inventoryEpoch: 0, inventoryRevision: null, libraryRevision: null, notesRevision: null, spoolAction: null,
     activeTab: "inventory", toastTimer: null, startupErrorTimer: null, sourceQR: null, sourceFavorite: null,
@@ -126,7 +126,7 @@
       throw new Error(msg("Le Pi s’arrête ou redémarre. Attendez son retour avant de lancer une opération."));
     }
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), path === "/api/reader/write" || path.endsWith("/print") ? 60000 : 30000);
+    const timeout = setTimeout(() => controller.abort(), ["/api/reader/write", "/api/reader/erase"].includes(path) || path.endsWith("/print") ? 60000 : 30000);
     try {
       const response = await fetch(path, {
         method: options.method || "GET", credentials: "same-origin", cache: "no-store",
@@ -165,6 +165,13 @@
   function syncControls() {
     const readerReady = canControl() && Boolean(state.status?.reader?.connected);
     ["read-tag", "load-current"].forEach((id) => disabled(id, !readerReady));
+    const erase = state.erasePreview;
+    disabled("erase-tag-open", !readerReady || Boolean(state.status?.power?.pending));
+    disabled("erase-tag-confirm", !readerReady || !erase || erase.busy || erase.failed || Boolean(state.status?.power?.pending));
+    disabled("erase-tag-cancel", Boolean(erase?.busy));
+    const copying = state.editorMode === "copy";
+    disabled("copy-read-source", !readerReady || !copying);
+    disabled("copy-prepare", !readerReady || !copying || !state.copySource);
     ["sim-select", "sim-blank", "sim-consume"].forEach((id) => disabled(id, !canControl() || !isSimulation()));
     const associationPending = Boolean(state.currentTag?.association_pending);
     disabled("inventory-toggle", !readerReady || !state.currentTag || isBlank(state.currentTag) || associationPending || Boolean(state.currentTag?.inventory?.completed_at));
@@ -181,7 +188,7 @@
     disabled("save-favorite", !canBrowse() || Boolean(state.status?.power?.pending));
     const reuseRequired = Boolean(state.stockSource && state.editorTag && (state.editorTag.reuse_required || !isBlank(state.editorTag)));
     disabled("reuse-tag-confirm", !readerReady || !reuseRequired || Boolean(state.editorTag?.association_pending));
-    disabled("prepare-write", !readerReady || !state.editorTag || Boolean(state.editorTag?.association_pending) || Boolean(state.stockSource?.completed_at) || (state.editorMode === "create" ? ((!isBlank(state.editorTag) || reuseRequired) && !(state.stockSource && state.reuseConfirmed)) : isBlank(state.editorTag)));
+    disabled("prepare-write", copying || !readerReady || !state.editorTag || Boolean(state.editorTag?.association_pending) || Boolean(state.stockSource?.completed_at) || (state.editorMode === "create" ? ((!isBlank(state.editorTag) || reuseRequired) && !(state.stockSource && state.reuseConfirmed)) : isBlank(state.editorTag)));
     disabled("confirm-write", !readerReady || !state.preview);
     setText("confirm-write", state.preview?.reuse
       ? isSimulation() ? msg("Simuler le remplacement du tag") : msg("Remplacer le contenu du tag")
@@ -247,6 +254,8 @@
     renderLoadedSpools();
     if (state.previousStationAccess === true && !canControl()) {
       if ($("camera-dialog").open) $("camera-dialog").close();
+      if ($("erase-tag-dialog").open) $("erase-tag-dialog").close();
+      state.erasePreview = null;
       state.currentTag = null;
       setEditorMode("create", null);
       notify(canBrowse() ? msg("Accès complet fermé. L’inventaire et les favoris restent disponibles.") : msg("Les accès distants ont été désactivés sur le Pi."));
@@ -545,7 +554,7 @@
     const note = $("editor-reader-note");
     note.className = "notice";
     const showReuse = Boolean(state.stockSource && tag && !tag.association_pending && (tag.reuse_required || !isBlank(tag)));
-    note.hidden = showReuse;
+    note.hidden = showReuse || state.editorMode === "copy";
     $("editor-reuse").hidden = !showReuse;
     $("reuse-tag-confirm").checked = state.reuseConfirmed;
     setText("editor-reuse-description", tag?.reuse_source && tag.reuse_source.id !== state.stockSource?.id
@@ -578,17 +587,98 @@
     state.qrEpoch += 1;
     state.editorMode = mode;
     state.reuseConfirmed = false;
+    state.copySource = null;
     state.qrData = null; state.stockSource = null;
     state.editorTag = clone(tag);
     state.sourceQR = null;
     state.sourceFavorite = null;
-    $("mode-create").classList.toggle("selected", mode === "create");
-    $("mode-update").classList.toggle("selected", mode === "update");
-    $("mode-create").setAttribute("aria-pressed", String(mode === "create"));
-    $("mode-update").setAttribute("aria-pressed", String(mode === "update"));
+    for (const name of ["create", "update", "copy"]) {
+      $(`mode-${name}`).classList.toggle("selected", mode === name);
+      $(`mode-${name}`).setAttribute("aria-pressed", String(mode === name));
+    }
     $("sources-card").hidden = mode !== "create";
-    renderEditorFields(mode === "update" ? tag?.main || {} : {}, mode === "update" ? tag?.aux || {} : {});
+    $("write-editor").hidden = mode === "copy";
+    $("copy-tag-card").hidden = mode !== "copy";
+    if (mode !== "copy") renderEditorFields(mode === "update" ? tag?.main || {} : {}, mode === "update" ? tag?.aux || {} : {});
+    renderCopyStep();
     invalidatePreview(); renderEditorNote();
+  }
+  function renderCopyStep() {
+    const source = state.copySource?.tag;
+    $("copy-tag-source").hidden = !source;
+    setText("copy-tag-source", source
+      ? msg("Tag source {0} · {1}", source.uid, source.main.material_name || source.main.material_type || msg("Bobine sans nom"))
+      : "");
+    setText("copy-tag-step", source
+      ? msg("Posez un autre tag sur le lecteur, puis vérifiez la destination.")
+      : msg("Posez le tag à copier sur le lecteur et lisez-le."));
+  }
+  async function readCopySource() {
+    state.copySource = null;
+    invalidatePreview();
+    renderCopyStep();
+    const epoch = state.previewEpoch;
+    const source = await post("/api/reader/copy-source");
+    if (epoch !== state.previewEpoch || !canControl()) return;
+    state.copySource = source;
+    renderCopyStep();
+  }
+  async function prepareCopy() {
+    if (!state.copySource) return;
+    invalidatePreview();
+    const epoch = state.previewEpoch;
+    const preview = await post("/api/reader/copy-prepare", {source_id: state.copySource.source_id});
+    if (epoch !== state.previewEpoch || !canControl()) return;
+    renderPreview(preview);
+  }
+  function renderErasePreview() {
+    const target = state.erasePreview;
+    if (!target) return;
+    setText("erase-tag-identity", msg("Tag {0}", target.uid));
+    setText("erase-tag-material", target.material_name || "");
+    $("erase-tag-material").hidden = !target.material_name;
+    setText("erase-tag-inventory", target.spool_number
+      ? msg("La fiche {0} sera dissociée du tag et utilisable en QR.", target.spool_number)
+      : "");
+    $("erase-tag-inventory").hidden = !target.spool_number;
+  }
+  async function prepareTagErase() {
+    const target = await post("/api/reader/erase-prepare");
+    if (!canControl() || state.activeTab !== "write") return;
+    invalidatePreview();
+    state.erasePreview = target;
+    renderErasePreview();
+    $("erase-tag-error").hidden = true;
+    $("erase-tag-dialog").showModal();
+  }
+  async function confirmTagErase() {
+    const target = state.erasePreview;
+    if (!target || target.busy || target.failed || !canControl()) return;
+    target.busy = true;
+    syncControls();
+    let response;
+    try {
+      response = await post("/api/reader/erase", {preview_id: target.preview_id, confirmed: true});
+      if (!response.verified || response.tag?.blank !== true) {
+        throw new Error(msg("L’effacement reste à vérifier. Relisez le tag avant toute nouvelle opération."));
+      }
+    } catch (error) {
+      if (state.erasePreview === target) {
+        target.failed = true;
+        setText("erase-tag-error", error.message);
+        $("erase-tag-error").hidden = false;
+      }
+      return;
+    } finally {
+      target.busy = false;
+      syncControls();
+    }
+    if (state.erasePreview !== target || !canControl()) return;
+    $("erase-tag-dialog").close();
+    setCurrentTag(response.tag);
+    setEditorMode("create", response.tag);
+    notify(response.simulation ? msg("Effacement simulé et vérifié par relecture.") : msg("Tag effacé et vérifié par relecture."));
+    await Promise.all([refreshStock({recheckConnect: false}), refreshSimulator()]);
   }
   function parseInput(input, field) {
     const text = input.value.trim();
@@ -641,6 +731,8 @@
   function renderPreview(preview) {
     state.preview = preview;
     const container = $("preview-changes"); clear(container);
+    if (preview.copy_source_uid) container.append(node("p", "notice",
+      msg("Copie du tag {0} vers le tag {1}. Vérifiez les données avant de confirmer.", preview.copy_source_uid, preview.tag.uid)));
     const trackingMissing = preview.prusa_tracking_missing || [];
     if (trackingMissing.includes("initial_weight")) container.append(node("p", "notice warning",
       msg("Suivi de consommation Prusa : renseignez un poids net initial réel ou nominal positif. Une valeur inconnue reste vide.")));
@@ -697,15 +789,16 @@
   }
   async function writePreview() {
     if (!state.preview) return;
-    const id = state.preview.preview_id;
+    const {preview_id, copy_source_uid} = state.preview;
     try {
-      const response = await post("/api/reader/write", {preview_id: id});
+      const response = await post("/api/reader/write", {preview_id});
       invalidatePreview();
       if (!response.verified) throw new Error(msg("L’écriture n’a pas été confirmée par relecture. Relisez le tag avant toute nouvelle opération."));
       setCurrentTag(response.tag);
       setEditorMode("update", response.tag);
       await refreshStock(); await refreshSimulator();
-      notify(response.simulation ? msg("Écriture simulée terminée et vérifiée par relecture.") : msg("Tag écrit et vérifié par relecture."));
+      if (copy_source_uid) notify(response.simulation ? msg("Copie simulée et vérifiée par relecture.") : msg("Tag copié et vérifié par relecture."));
+      else notify(response.simulation ? msg("Écriture simulée terminée et vérifiée par relecture.") : msg("Tag écrit et vérifié par relecture."));
     } catch (error) {
       invalidatePreview();
       throw new Error(msg("{0} Relisez le tag avant de préparer une nouvelle écriture.", error.message));
@@ -1805,6 +1898,14 @@
   $("edit-current").addEventListener("click", () => { setEditorMode("update", state.currentTag); showTab("write"); });
   $("mode-create").addEventListener("click", () => setEditorMode("create"));
   $("mode-update").addEventListener("click", () => setEditorMode("update"));
+  $("mode-copy").addEventListener("click", () => setEditorMode("copy", null));
+  $("copy-read-source").addEventListener("click", (event) => task(event.currentTarget, readCopySource));
+  $("copy-prepare").addEventListener("click", (event) => task(event.currentTarget, prepareCopy));
+  $("erase-tag-open").addEventListener("click", (event) => task(event.currentTarget, prepareTagErase));
+  $("erase-tag-confirm").addEventListener("click", (event) => task(event.currentTarget, confirmTagErase));
+  $("erase-tag-cancel").addEventListener("click", () => $("erase-tag-dialog").close());
+  $("erase-tag-dialog").addEventListener("cancel", (event) => { if (state.erasePreview?.busy) event.preventDefault(); });
+  $("erase-tag-dialog").addEventListener("close", () => { state.erasePreview = null; syncControls(); });
   $("load-current").addEventListener("click", (event) => task(event.currentTarget, async () => {
     const source = state.stockSource, epoch = state.qrEpoch;
     state.reuseConfirmed = false; invalidatePreview();
@@ -1863,7 +1964,14 @@
   $("confirm-delete-favorite").addEventListener("click", (event) => task(event.currentTarget, deleteFavorite));
   $("delete-favorite-dialog").addEventListener("close", () => { state.deletingFavorite = null; syncControls(); });
   $("sim-select").addEventListener("click", (event) => task(event.currentTarget, async () => { if (!$("sim-tag").value) return; setCurrentTag(await post("/api/simulator/select", {uid: $("sim-tag").value})); await refreshStock(); notify(msg("Tag simulé présenté au lecteur.")); }));
-  $("sim-blank").addEventListener("click", (event) => task(event.currentTarget, async () => { const tag = await post("/api/simulator/blank"); setCurrentTag(tag); setEditorMode("create", tag); await refreshSimulator(); notify(msg("Nouveau tag simulé vierge présenté. Préparez sa fiche dans Écriture.")); }));
+  $("sim-blank").addEventListener("click", (event) => task(event.currentTarget, async () => {
+    const tag = await post("/api/simulator/blank");
+    const copying = state.editorMode === "copy";
+    setCurrentTag(tag);
+    if (!copying) setEditorMode("create", tag);
+    await refreshSimulator();
+    notify(copying ? msg("Tag simulé présenté au lecteur.") : msg("Nouveau tag simulé vierge présenté. Préparez sa fiche dans Écriture."));
+  }));
   $("sim-consume").addEventListener("click", (event) => task(event.currentTarget, async () => {
     const amount = Number($("sim-amount").value);
     if (!Number.isFinite(amount) || amount <= 0) throw new Error(msg("Indiquez une consommation positive en grammes."));
@@ -1874,7 +1982,8 @@
   document.addEventListener("opt-station-language", () => {
     numberFormat = new Intl.NumberFormat(I18n.locale(), {maximumFractionDigits: 2});
     if (!state.status) return;
-    renderStatus(); renderReader(); renderEditorNote(); renderInventory({updateFacets: true}); renderFavorites(); renderLoadedSpools();
+    renderStatus(); renderReader(); renderEditorNote(); renderCopyStep(); renderErasePreview();
+    renderInventory({updateFacets: true}); renderFavorites(); renderLoadedSpools();
     if ($("detail-dialog").open && state.detailItem) showDetail(state.detailItem);
   });
 

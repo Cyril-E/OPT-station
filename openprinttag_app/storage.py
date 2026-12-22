@@ -354,6 +354,16 @@ class Store:
                 item["pending_reuse"] = reuse
             return item
 
+    @staticmethod
+    def _detach_tag(db, owner):
+        snapshot = json.loads(owner["snapshot"])
+        # Fold local corrections into the preserved inventory data.
+        snapshot.pop("local_edits", None)
+        snapshot.update(uid=None, revision=None, protections={"main": False, "aux": False})
+        snapshot.pop("memory", None)
+        db.execute("UPDATE spools SET uid=NULL,label_state='qr',snapshot=?,version=version+1 WHERE id=?",
+                   (dumps(snapshot), owner["id"]))
+
     def associate(self, identifier, version, snapshot, recreate=False, image_hash=None, reuse_from=None):
         stored = {key: value for key, value in snapshot.items() if key not in {"inventory", "association_pending"}}
         try:
@@ -369,14 +379,7 @@ class Store:
                     stored["connect_sync"] = cloud
                 if reuse_from and reuse_from["inventory_id"]:
                     previous = db.execute("SELECT * FROM spools WHERE id=?", (reuse_from["inventory_id"],)).fetchone()
-                    detached = json.loads(previous["snapshot"])
-                    # Fold local corrections into the preserved inventory data;
-                    # only the physical association is being transferred.
-                    detached.pop("local_edits", None)
-                    detached.update(uid=None, revision=None, protections={"main": False, "aux": False})
-                    detached.pop("memory", None)
-                    db.execute("UPDATE spools SET uid=NULL,label_state='qr',snapshot=?,version=version+1 WHERE id=?",
-                               (dumps(detached), previous["id"]))
+                    self._detach_tag(db, previous)
                 cursor = db.execute("""UPDATE spools SET uid=?,snapshot=?,last_seen_at=?,label_state='rfid',
                     usage_state=CASE WHEN label_state='qr' THEN 'in_service' ELSE usage_state END,version=version+1
                     WHERE id=? AND version=? AND label_state=? AND in_stock=1 AND completed_at IS NULL""",
@@ -747,12 +750,16 @@ class Store:
             raise
 
     @staticmethod
-    def operation_reuse(detail):
+    def _operation_envelope(detail):
         try:
             envelope = json.loads(detail or "null")
         except (ValueError, TypeError):
-            return None
-        reuse = envelope.get("rfid_reuse") if isinstance(envelope, dict) else None
+            return {}
+        return envelope if isinstance(envelope, dict) else {}
+
+    @classmethod
+    def operation_reuse(cls, detail):
+        reuse = cls._operation_envelope(detail).get("rfid_reuse")
         if (not isinstance(reuse, dict) or set(reuse) != {"uid", "inventory_id", "inventory_version"}
                 or not isinstance(reuse["uid"], str) or not re.fullmatch(r"[0-9A-Fa-f]{16}", reuse["uid"])):
             return None
@@ -765,16 +772,46 @@ class Store:
 
     @classmethod
     def _operation_detail(cls, current, message):
+        if cls._operation_envelope(current).get("rfid_erase") is True:
+            return dumps({"rfid_erase": True, "message": message})
         reuse = cls.operation_reuse(current)
         return dumps({"rfid_reuse": reuse, "message": message}) if reuse is not None else message
 
-    def begin_operation(self, uid, revision, inventory_id=None, inventory_version=None, intended_revision=None, reuse_from=None):
+    def begin_operation(self, uid, revision, inventory_id=None, inventory_version=None, intended_revision=None, reuse_from=None, erase=False):
         identifier = str(uuid.uuid4())
+        detail = None
+        if erase:
+            detail = dumps({"rfid_erase": True, "message": None})
+        elif reuse_from is not None:
+            detail = dumps({"rfid_reuse": reuse_from, "message": None})
         with self.connect() as db:
-            detail = dumps({"rfid_reuse": reuse_from, "message": None}) if reuse_from is not None else None
             db.execute("""INSERT INTO operations (id,uid,created_at,status,before_revision,inventory_id,inventory_version,intended_revision,detail)
                 VALUES (?,?,?,?,?,?,?,?,?)""", (identifier, uid, now(), "pending", revision, inventory_id, inventory_version, intended_revision, detail))
         return identifier
+
+    def finish_erase(self, uid, image_hash, revision, operation_id=None):
+        """Only the exact blank image from the latest erase may detach a tag."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            operation = db.execute(
+                "SELECT * FROM operations WHERE uid=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (uid,)).fetchone()
+            if (operation is None or self._operation_envelope(operation["detail"]).get("rfid_erase") is not True
+                    or operation["status"] not in {"pending", "uncertain", "tag_verified"}
+                    or operation["intended_revision"] != image_hash
+                    or (operation_id is not None and operation["id"] != operation_id)):
+                if operation_id is not None:
+                    raise ConflictError("L’effacement ne correspond plus à l’opération journalisée.")
+                return False
+            owner = db.execute("SELECT * FROM spools WHERE uid=?", (uid,)).fetchone()
+            if (owner["id"] if owner else None) != operation["inventory_id"]:
+                raise ConflictError("L’association du tag a changé depuis la préparation de l’effacement.")
+            if owner:
+                self._detach_tag(db, owner)
+                self._bump_inventory(db)
+            db.execute("DELETE FROM tag_sources WHERE uid=?", (uid,))
+            db.execute("UPDATE operations SET status='complete',after_revision=?,detail=? WHERE id=?",
+                       (revision, self._operation_detail(operation["detail"], None), operation["id"]))
+            return True
 
     def matching_association(self, identifier, uid, image_revision):
         with self.connect() as db:
@@ -802,6 +839,9 @@ class Store:
             if reuse is not None:
                 row["reuse_from"] = reuse
                 row["detail"] = json.loads(row["detail"]).get("message")
+            elif self._operation_envelope(row["detail"]).get("rfid_erase") is True:
+                row["action"] = "erase"
+                row["detail"] = self._operation_envelope(row["detail"]).get("message")
         return result
 
     def source(self, uid):

@@ -94,10 +94,22 @@
       </section>
 
       <section id="panel-write" class="tab-panel" role="tabpanel" aria-labelledby="tab-write" hidden>
-        <div class="page-heading"><div><p data-i18n class="eyebrow">PRÉPARER, ÉCRIRE, VÉRIFIER</p><h1 data-i18n>Écrire un tag</h1><p data-i18n>Créez une fiche ou ajustez les informations d’une bobine.</p></div></div>
-        <div data-i18n-attrs="aria-label" class="segmented" role="group" aria-label="Type d’écriture"><button data-i18n id="mode-create" class="selected" type="button" aria-pressed="true">Nouveau tag</button><button data-i18n id="mode-update" type="button" aria-pressed="false">Modifier un tag existant</button></div>
+        <div class="page-heading">
+          <div><p data-i18n class="eyebrow">PRÉPARER, ÉCRIRE, VÉRIFIER</p><h1 data-i18n>Écrire un tag</h1><p data-i18n>Créez une fiche ou ajustez les informations d’une bobine.</p></div>
+          <button data-i18n id="erase-tag-open" class="button secondary" type="button" disabled>Effacer un tag</button>
+        </div>
+        <div data-i18n-attrs="aria-label" class="segmented" role="group" aria-label="Type d’écriture"><button data-i18n id="mode-create" class="selected" type="button" aria-pressed="true">Nouveau tag</button><button data-i18n id="mode-update" type="button" aria-pressed="false">Modifier un tag existant</button><button data-i18n id="mode-copy" type="button" aria-pressed="false">Copier un tag</button></div>
         <div data-i18n id="editor-reader-note" class="notice">Lisez le tag présenté avant de préparer son écriture.</div>
-        <div class="write-grid">
+        <article id="copy-tag-card" class="card" hidden>
+          <div class="card-heading"><div><h2 data-i18n>Copier les données d’une bobine</h2><p id="copy-tag-step" role="status"></p></div></div>
+          <p id="copy-tag-source" class="notice" hidden></p>
+          <p data-i18n class="fine-print">La copie reprend les données du filament et sa consommation avec un nouvel identifiant de bobine.</p>
+          <div class="card-actions">
+            <button data-i18n id="copy-read-source" class="button secondary" type="button" disabled>Lire le tag source</button>
+            <button data-i18n id="copy-prepare" class="button primary" type="button" disabled>Vérifier le tag de destination</button>
+          </div>
+        </article>
+        <div id="write-editor" class="write-grid">
           <div>
             <article id="sources-card" class="card sources-card"><div class="card-heading"><h2 data-i18n>Partir de vos données</h2><span data-i18n class="small-label">FACULTATIF</span></div><div class="source-grid"><div><label data-i18n class="field">Fiche favorite<select id="favorite-select"><option data-i18n value="">Choisir un favori</option></select></label><button data-i18n id="apply-favorite" class="button secondary" type="button">Utiliser cette fiche</button></div><div><label data-i18n class="field">Contenu du QR ou code produit<input data-i18n-attrs="placeholder" id="qr-text" type="text" maxlength="8192" placeholder="Scannez ou collez le contenu du QR" autocomplete="off"></label><div class="qr-actions"><button data-i18n id="camera-open" class="button primary" type="button">Scanner avec la caméra</button><button data-i18n id="inspect-qr" class="button secondary" type="button">Reconnaître le code</button></div></div></div><p data-i18n id="camera-availability" class="fine-print">La saisie manuelle et le collage du texte restent disponibles.</p><div id="qr-result" class="notice" hidden></div><div id="qr-matches" class="qr-matches"></div></article>
             <div class="card-actions"><button data-i18n id="ai-open-write" class="button secondary" type="button" disabled>Identifier une étiquette avec l’IA</button></div>
@@ -406,6 +418,18 @@
   <dialog id="mcp-dialog" class="modal" aria-labelledby="mcp-dialog-title"><div class="modal-header"><h2 data-i18n id="mcp-dialog-title">Ce que les IA peuvent faire</h2><button data-i18n-attrs="aria-label" class="icon-button" type="button" data-close-dialog="mcp-dialog" aria-label="Fermer">×</button></div><p data-i18n>Une fois le MCP activé et ajouté à un client compatible, votre assistant peut :</p><ul><li data-i18n>Consulter et rechercher les bobines du stock, leurs dates d’entrée, leur identification QR ou RFID et les quantités restantes connues.</li><li data-i18n>Modifier les informations produit, les poids connus, la consommation, les notes et l’utilisation d’une bobine existante, sans écrire son tag RFID.</li><li data-i18n>Consulter les favoris et les modèles de bobines de votre bibliothèque.</li><li data-i18n>Lire le carnet commun et les notes de chaque bobine, et retrouver une bobine par son numéro B0000.</li><li data-i18n>Créer, modifier et supprimer des favoris ou modèles réutilisables pour préparer vos futures bobines.</li></ul><p data-i18n>Ces fiches apparaissent dans Inventaire → Vos favoris et modèles. Les écritures RFID, l’impression d’étiquettes, les réglages privés et l’alimentation du Pi restent dans OPT Station.</p><p data-i18n class="notice">Le MCP donne ces accès aux clients qui peuvent joindre la station sur votre réseau local, sans code supplémentaire. Il ne connecte pas automatiquement un compte IA et ne synchronise pas la consommation Prusa Connect.</p><div class="modal-footer"><button data-i18n class="button primary" type="button" data-close-dialog="mcp-dialog">Compris</button></div></dialog>
   <div id="power-banner" class="power-banner" role="status" aria-live="polite" hidden><div class="card"><h2 data-i18n id="power-banner-title">Demande en cours</h2><p id="power-banner-message"></p><button data-i18n id="power-dismiss" class="button secondary" type="button" hidden>Fermer</button></div></div>
   <dialog id="power-dialog" class="modal power-modal" aria-labelledby="power-dialog-title" aria-describedby="power-dialog-description"><div class="modal-header"><h2 data-i18n id="power-dialog-title">Alimentation du Pi</h2><button data-i18n-attrs="aria-label" class="icon-button" type="button" data-close-dialog="power-dialog" aria-label="Annuler">×</button></div><p id="power-dialog-description"></p><p id="power-dialog-result" class="fine-print" role="status"></p><div class="modal-footer"><button data-i18n id="power-cancel" class="button secondary" type="button" data-close-dialog="power-dialog" autofocus>Annuler</button><button data-i18n id="power-confirm" class="button danger" type="button">Confirmer</button></div></dialog>
+  <dialog id="erase-tag-dialog" class="modal" aria-labelledby="erase-tag-title" aria-describedby="erase-tag-help">
+    <div class="modal-header"><h2 data-i18n id="erase-tag-title">Effacer ce tag ?</h2></div>
+    <p id="erase-tag-identity" class="mono"></p>
+    <p id="erase-tag-material" hidden></p>
+    <p data-i18n id="erase-tag-help">Les données du tag seront effacées. Gardez le tag sur le lecteur jusqu’à la fin de la vérification.</p>
+    <p id="erase-tag-inventory" class="notice" hidden></p>
+    <p id="erase-tag-error" class="notice error" role="alert" hidden></p>
+    <div class="modal-footer">
+      <button data-i18n id="erase-tag-cancel" class="button secondary" type="button" autofocus>Annuler</button>
+      <button data-i18n id="erase-tag-confirm" class="button danger" type="button" disabled>Confirmer l’effacement</button>
+    </div>
+  </dialog>
   <dialog id="packaged-dialog" class="modal stock-modal"><form id="packaged-form" novalidate><div class="modal-header"><div><p data-i18n class="eyebrow">RÉCEPTION SANS OUVRIR L’EMBALLAGE</p><h2 data-i18n>Nouvelle bobine en stock</h2></div><button data-i18n-attrs="aria-label" class="icon-button" type="button" data-close-dialog="packaged-dialog" aria-label="Fermer">×</button></div>
     <p data-i18n class="notice">Enregistrez la bobine sans tag. Son QR contiendra toutes les données qui prépareront le RFID à l’ouverture. La date d’entrée est enregistrée maintenant; une consommation inconnue reste vide.</p>
     <div class="form-grid stock-sources"><label data-i18n class="field">Partir d’un favori<select id="packaged-favorite"><option data-i18n value="">Saisie manuelle</option></select></label><div><label data-i18n class="field">QR ou code produit<input data-i18n-attrs="placeholder" id="packaged-qr" type="text" maxlength="8192" autocomplete="off" placeholder="Scanner ou coller le contenu"></label><div class="card-actions"><button data-i18n id="packaged-inspect" class="button secondary small" type="button">Analyser le code</button><button data-i18n id="packaged-camera" class="button secondary small" type="button">Scanner avec la caméra</button></div></div></div><p id="packaged-source-note" class="notice" role="status" aria-live="polite" hidden></p><div id="packaged-source-warnings"></div><div id="packaged-matches" class="qr-matches"></div>

@@ -330,6 +330,92 @@ def test_hardware_api_uses_312_bytes_and_keeps_simulator_separate(tmp_path, monk
         assert client.post("/api/reader/write", json={"preview_id":preview.json()["preview_id"]}).status_code == 409
 
 
+@pytest.mark.parametrize("reuse", [False, True])
+def test_hardware_copy_uses_destination_geometry_and_verifies_without_writing_source(tmp_path, monkeypatch, reuse):
+    source = Device(TagImage.create(UID, MAIN, {"consumed_weight": 75}, capacity=312).to_bytes() + b"source!!")
+    target_uid = "E004010000000011"
+    content = TagImage.create(target_uid, MAIN, {"consumed_weight": 200}, capacity=312).to_bytes() if reuse else bytes(312)
+    target = Device(content + b"reserved")
+    target.wire_uid = bytes.fromhex(target_uid)[::-1]
+    source.connected = target.connected = True
+    active = source
+    reader = HardwareReader(tmp_path / "nfc-backups")
+    monkeypatch.setattr(reader, "_run", lambda operation, **values: execute({"operation": operation, **values}, active))
+    app = create_app(Settings(tmp_path, mode="hardware"), reader=reader)
+    original = bytes(source.image)
+    with TestClient(app, client=("127.0.0.1", 1)) as client:
+        captured = client.post("/api/reader/copy-source", json={}).raise_for_status().json()
+        active = target
+        preview = client.post("/api/reader/copy-prepare", json={"source_id": captured["source_id"]}).raise_for_status().json()
+        assert preview["copy_source_uid"] == UID
+        assert preview["reuse"] is reuse
+        assert target.writes == [] and bytes(target.image) == content + b"reserved"
+        result = client.post("/api/reader/write", json={"preview_id": preview["preview_id"]}).raise_for_status().json()
+        copied = result["tag"]
+        assert result["verified"] and copied["uid"] == target_uid and copied["instance_uuid"] != captured["tag"]["instance_uuid"]
+        assert copied["aux"] == captured["tag"]["aux"]
+        assert copied["provenance"]["source_uid"] == UID
+        assert bytes(target.image[312:]) == b"reserved"
+        assert set(target.writes).isdisjoint({78, 79})
+        assert next((tmp_path / "nfc-backups").glob("*.bin")).read_bytes() == content + b"reserved"
+        assert source.writes == [] and bytes(source.image) == original
+        assert client.get("/api/inventory").json()["items"] == []
+
+
+def test_hardware_erase_clears_user_blocks_and_verifies_with_a_backup(tmp_path, monkeypatch):
+    device = Device(bytes(312) + b"reserved")
+    device.image[:] = proposed(device, {"consumed_weight": 75})
+    device.connected = True
+    before = bytes(device.image)
+    reader = HardwareReader(tmp_path / "nfc-backups")
+    monkeypatch.setattr(reader, "_run", lambda operation, **values: execute({"operation": operation, **values}, device))
+    app = create_app(Settings(tmp_path, mode="hardware"), reader=reader)
+    with TestClient(app, client=("127.0.0.1", 1)) as client:
+        preview = client.post("/api/reader/erase-prepare", json={}).raise_for_status().json()
+        assert preview["uid"] == UID and device.writes == []
+        result = client.post("/api/reader/erase", json={
+            "preview_id": preview["preview_id"], "confirmed": True,
+        }).raise_for_status().json()
+        assert result["verified"] and result["tag"]["blank"] and result["tag"]["uid"] == UID
+        assert bytes(device.image) == bytes(312) + b"reserved"
+        assert device.writes[0] == 0 and set(device.writes).isdisjoint({78, 79})
+        assert next((tmp_path / "nfc-backups").glob("*.bin")).read_bytes() == before
+        metadata = json.loads(next((tmp_path / "nfc-backups").glob("*.json")).read_text())
+        assert metadata["erase"] is True and metadata["status"] == "verified"
+
+
+@pytest.mark.parametrize("protection", ["locked", "unconfirmed", "reserved", "nonzero"])
+def test_worker_erase_protects_memory_and_requires_an_explicit_zero_image(tmp_path, protection):
+    device = Device(bytes(312) + b"reserved")
+    device.image[:] = proposed(device)
+    before = bytes(device.image)
+    image = bytes(312) + b"reserved"
+    if protection == "locked":
+        empty_block = next(index for index in range(78) if not any(before[index * 4:index * 4 + 4]))
+        device.security[empty_block] = 1
+    elif protection == "reserved":
+        image = bytes(320)
+    elif protection == "nonzero":
+        image = before
+    with pytest.raises(NFCError) as failure:
+        write_image(device, {**request(device, image, tmp_path), "erase": protection != "unconfirmed"})
+    assert not failure.value.dirty and device.writes == [] and bytes(device.image) == before
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_interrupted_erase_can_be_prepared_again_on_the_same_tag(tmp_path):
+    device = Device()
+    device.image[:] = proposed(device, {"consumed_weight": 75})
+    erased = bytes(320)
+    device.fail_at = 1
+    with pytest.raises(NFCError) as failure:
+        write_image(device, {**request(device, erased, tmp_path), "erase": True})
+    assert failure.value.dirty and device.writes == [0] and any(device.image)
+    device.fail_at = None
+    result = write_image(device, {**request(device, erased, tmp_path), "erase": True})
+    assert result["verified"] and bytes(device.image) == erased
+
+
 def test_restarting_hardware_mode_marks_interrupted_operations_uncertain(tmp_path):
     app = create_app(Settings(tmp_path, mode="hardware"))
     identifier = app.state.store.begin_operation(UID, "old")

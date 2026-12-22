@@ -12,7 +12,7 @@ import secrets
 import sys
 
 from .domain import DomainError, TagImage
-from .readers import revision
+from .readers import erase_protected, revision
 
 
 class NFCError(Exception):
@@ -164,7 +164,7 @@ def read_record(session):
             "nxp_system_info": nxp.hex()}
 
 
-def check_proposal(current, proposed, *, reuse=False):
+def check_proposal(current, proposed, *, reuse=False, erase=False):
     before = bytes.fromhex(current["image"])
     if not current["write_supported"]:
         raise NFCError(current["write_reason"], "protected")
@@ -173,25 +173,31 @@ def check_proposal(current, proposed, *, reuse=False):
     usable = current["usable_capacity"]
     if before[usable:] != proposed[usable:]:
         raise NFCError("L’opération toucherait un bloc réservé du tag.", "protected")
-    try:
-        after_tag = TagImage.from_bytes(proposed, current["uid"])
-        if not any(before[:usable]) or reuse:
-            if proposed[2] * 8 != usable:
-                raise DomainError("Le conteneur doit respecter la mémoire utilisateur disponible.")
-        else:
-            before_tag = TagImage.from_bytes(before, current["uid"])
-            if (before_tag.instance_uuid != after_tag.instance_uuid or before_tag.regions != after_tag.regions
-                    or before_tag.payload_offset != after_tag.payload_offset):
-                raise DomainError("L’identité ou la structure du tag ne peut pas changer pendant une modification.")
-            allowed = set()
-            for name in ("main", "aux"):
-                if name in before_tag.regions:
-                    start, length = before_tag.regions[name]
-                    allowed.update(range(before_tag.payload_offset + start, before_tag.payload_offset + start + length))
-            if any(old != new and offset not in allowed for offset, (old, new) in enumerate(zip(before, proposed))):
-                raise DomainError("Une modification toucherait les en-têtes ou les métadonnées du tag.")
-    except DomainError as exc:
-        raise NFCError(str(exc), "invalid") from exc
+    if erase:
+        if reuse or any(proposed[:usable]):
+            raise NFCError("La demande d’effacement du tag est invalide.", "invalid")
+        if erase_protected(current):
+            raise NFCError("La mémoire utilisateur du tag est protégée en écriture.", "protected")
+    else:
+        try:
+            after_tag = TagImage.from_bytes(proposed, current["uid"])
+            if not any(before[:usable]) or reuse:
+                if proposed[2] * 8 != usable:
+                    raise DomainError("Le conteneur doit respecter la mémoire utilisateur disponible.")
+            else:
+                before_tag = TagImage.from_bytes(before, current["uid"])
+                if (before_tag.instance_uuid != after_tag.instance_uuid or before_tag.regions != after_tag.regions
+                        or before_tag.payload_offset != after_tag.payload_offset):
+                    raise DomainError("L’identité ou la structure du tag ne peut pas changer pendant une modification.")
+                allowed = set()
+                for name in ("main", "aux"):
+                    if name in before_tag.regions:
+                        start, length = before_tag.regions[name]
+                        allowed.update(range(before_tag.payload_offset + start, before_tag.payload_offset + start + length))
+                if any(old != new and offset not in allowed for offset, (old, new) in enumerate(zip(before, proposed))):
+                    raise DomainError("Une modification toucherait les en-têtes ou les métadonnées du tag.")
+        except DomainError as exc:
+            raise NFCError(str(exc), "invalid") from exc
     size = current["block_bytes"]
     changed = [index for index in range(len(before) // size)
                if before[index * size:(index + 1) * size] != proposed[index * size:(index + 1) * size]]
@@ -218,9 +224,12 @@ def write_image(session, request):
         raise NFCError("Le tag ou ses protections ont changé. Relire et préparer à nouveau.", "conflict")
     proposed = bytes.fromhex(request["image"])
     reuse = request.get("reuse", False)
+    erase = request.get("erase", False)
     if type(reuse) is not bool:
         raise NFCError("La confirmation de réutilisation du tag est invalide.", "invalid")
-    changed = check_proposal(current, proposed, reuse=reuse)
+    if type(erase) is not bool:
+        raise NFCError("La demande d’effacement du tag est invalide.", "invalid")
+    changed = check_proposal(current, proposed, reuse=reuse, erase=erase)
     try:
         directory = Path(request["backup_dir"])
         directory.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -229,7 +238,8 @@ def write_image(session, request):
         save_private(backup, before)
         metadata = {"uid": current["uid"], "before_sha256": hashlib.sha256(before).hexdigest(),
                     "proposed_sha256": hashlib.sha256(proposed).hexdigest(), "blocks": changed,
-                    "security": current["security"], "nxp_system_info": current["nxp_system_info"], "status": "pending", "reuse": reuse}
+                    "security": current["security"], "nxp_system_info": current["nxp_system_info"],
+                    "status": "pending", "reuse": reuse, "erase": erase}
         metadata_path = directory / (identifier + ".json")
         save_private(metadata_path, json.dumps(metadata, ensure_ascii=False).encode())
         if sys.platform == "linux":

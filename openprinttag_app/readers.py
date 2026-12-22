@@ -24,12 +24,20 @@ class Reader(Protocol):
 
     def status(self) -> dict: ...
     def read(self) -> dict: ...
-    def write(self, image: bytes, *, reuse: bool = False) -> None: ...
+    def write(self, image: bytes, *, reuse: bool = False, erase: bool = False) -> None: ...
 
 
 def revision(record):
     content = bytes(record["image"]) + bytes([record["main_locked"], record["aux_locked"]])
     return sha256(content + record.get("protection_signature", "").encode("ascii")).hexdigest()
+
+
+def erase_protected(record):
+    if record["main_locked"] or record["aux_locked"]:
+        return True
+    size = record.get("block_bytes")
+    capacity = record.get("usable_capacity")
+    return bool(size and capacity and any(block * size < capacity for block in record.get("blocked_blocks", ())))
 
 
 class SimulatedReader:
@@ -60,10 +68,16 @@ class SimulatedReader:
             raise ReaderUnavailable("Aucun tag simulé sélectionné.")
         return dict(row)
 
-    def write(self, image, *, reuse=False):
+    def write(self, image, *, reuse=False, erase=False):
         current = self.read()
+        if erase:
+            if reuse or len(image) != len(current["image"]) or any(image):
+                raise WriteRejected("La demande d’effacement du tag est invalide.", 422)
+            if erase_protected(current):
+                raise WriteRejected("La mémoire utilisateur du tag est protégée en écriture.", 423)
         with self.store.connect() as db:
-            db.execute("UPDATE simulated_tags SET image=? WHERE uid=?", (image, current["uid"]))
+            db.execute("UPDATE simulated_tags SET image=?, label=? WHERE uid=?",
+                       (image, "Tag vierge · simulation" if erase else current["label"], current["uid"]))
 
     def list_tags(self):
         with self.store.connect() as db:

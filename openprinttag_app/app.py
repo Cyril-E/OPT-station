@@ -41,7 +41,7 @@ from .prusa_connect import ConnectConfiguration, ConnectError, ConnectMonitor
 from .connect_export import WarehouseExporter
 from .printer_events import PrinterEvents, event_frame
 from .printer_cameras import PrinterCameras
-from .readers import ReaderUnavailable, SimulatedReader, WriteRejected, revision
+from .readers import ReaderUnavailable, SimulatedReader, WriteRejected, erase_protected, revision
 from .storage import ConflictError, Store, MAX_NOTES_LENGTH
 from .spool_qr import encode_spool
 from .labels import LabelPrinter
@@ -61,6 +61,7 @@ from .printer_tracking import missing_prusa_tracking_data
 
 LOG = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
+TAG_PREPARATION_SECONDS = 300
 
 
 class Model(BaseModel):
@@ -92,6 +93,14 @@ class InventoryTagSource(Model):
 
 class Commit(Model):
     preview_id: str = Field(min_length=8, max_length=100)
+
+
+class EraseCommit(Commit):
+    confirmed: StrictBool
+
+
+class CopyPreparation(Model):
+    source_id: str = Field(min_length=8, max_length=100)
 
 
 class PowerAction(Model):
@@ -386,6 +395,33 @@ class Preview:
     inventory_version: int | None = None
     inventory_recreate: bool = False
     reuse_from: dict | None = None
+    copy_source_uid: str | None = None
+
+
+@dataclass(frozen=True)
+class CopySource:
+    tag: TagImage
+    expires: float
+
+
+@dataclass(frozen=True)
+class ErasePreview:
+    expected_uid: str
+    expected_revision: str
+    owner_id: str | None
+    expires: float
+
+
+def remember_tag_preparation(cache, entry):
+    stamp = time.monotonic()
+    for token in list(cache):
+        if cache[token].expires <= stamp:
+            del cache[token]
+    while len(cache) >= 16:
+        cache.popitem(last=False)
+    token = secrets.token_urlsafe(24)
+    cache[token] = entry
+    return token
 
 
 def local_station(request):
@@ -427,6 +463,8 @@ def create_app(settings: Settings | None = None, camera: CameraScanner | None = 
     if settings.mode == "hardware":
         store.recover_pending_operations()
     previews: OrderedDict[str, Preview] = OrderedDict()
+    copy_sources: OrderedDict[str, CopySource] = OrderedDict()
+    erase_previews: OrderedDict[str, ErasePreview] = OrderedDict()
     camera = camera or CameraScanner(settings.camera_enabled, settings_path=settings.data_dir / "camera-settings.json")
     touchscreen = touchscreen_backend or LabwcTouchscreen(enabled=settings.mode == "hardware")
     screen_idle = ScreenSleep(settings.data_dir, screen_sleep_backend or WaylandIdle(enabled=settings.mode == "hardware"))
@@ -482,6 +520,8 @@ def create_app(settings: Settings | None = None, camera: CameraScanner | None = 
         printer_cameras.configuration = printer_configuration
         label_printer.configuration = LabelPrinter(settings.data_dir, store).configuration
         previews.clear()
+        copy_sources.clear()
+        erase_previews.clear()
         library_transfer.previews.clear()
         app.state.network, app.state.mcp_configuration = network, mcp_configuration
         app.state.printer_configuration = printer_configuration
@@ -699,6 +739,8 @@ def create_app(settings: Settings | None = None, camera: CameraScanner | None = 
         record = record or reader.read()
         if blank(record):
             result = {"uid": record["uid"], "revision": revision(record), "blank": True, "main": {}, "aux": {}, "instance_uuid": None, "remaining_weight": None, "remaining_estimated": False, "usage": {"main_used": 0, "main_capacity": 0, "aux_used": 0, "aux_capacity": 0}}
+            if observe:
+                store.finish_erase(record["uid"], hashlib.sha256(bytes(record["image"])).hexdigest(), result["revision"])
         else:
             tag = TagImage.from_bytes(bytes(record["image"]), record["uid"])
             result = tag.snapshot()
@@ -731,6 +773,49 @@ def create_app(settings: Settings | None = None, camera: CameraScanner | None = 
     def expected(record, body):
         if record["uid"] != body.expected_uid or revision(record) != body.expected_revision:
             raise ConflictError("Le tag présent ou ses données ont changé. Relire la bobine et préparer à nouveau l’opération.")
+
+    def prepare_erase_image(record):
+        if blank(record):
+            raise ConflictError("Ce tag est déjà vierge.")
+        if record.get("write_supported") is False:
+            raise HTTPException(423, record.get("write_reason", "L’écriture n’est pas prise en charge pour ce tag."))
+        if erase_protected(record):
+            raise HTTPException(423, "La mémoire utilisateur du tag est protégée en écriture.")
+        capacity = record.get("usable_capacity", len(record["image"]))
+        return bytes(capacity) + bytes(record["image"])[capacity:]
+
+    def write_and_verify(operation, uid, image, **options):
+        try:
+            reader.write(image, **options)
+            observed = reader.read()
+            if observed["uid"] != uid or bytes(observed["image"]) != image:
+                raise ReaderUnavailable("La relecture ne correspond pas à l’écriture demandée.")
+            return observed
+        except WriteRejected as exc:
+            store.end_operation(operation, "rejected", detail=str(exc))
+            raise HTTPException(exc.status_code, str(exc)) from exc
+        except Exception as exc:
+            message = ("Le résultat de l’effacement est incertain. Relire le tag avant toute nouvelle tentative."
+                       if options.get("erase") else
+                       "Le résultat de l’écriture est incertain. Relire le tag avant toute nouvelle tentative.")
+            try:
+                store.end_operation(operation, "uncertain", detail=message if options.get("erase") else
+                                    "Écriture non confirmée par relecture; ne pas répéter sans lire le tag.")
+            except sqlite3.Error:
+                LOG.exception("Écriture incertaine; journal indisponible : %s", operation)
+            raise HTTPException(503, message) from exc
+
+    def tag_changes(before, after, current):
+        changes = []
+        for region in ("main", "aux"):
+            old_fields, new_fields = before.get(region, {}), after.get(region, {})
+            if old_fields != new_fields and current[f"{region}_locked"]:
+                raise HTTPException(423, f"La région {region} est protégée. Les champs concernés ne peuvent pas être modifiés.")
+            for name in sorted(old_fields.keys() | new_fields.keys()):
+                old, new = old_fields.get(name), new_fields.get(name)
+                if old != new:
+                    changes.append({"region": region, "name": name, "before": old, "after": new})
+        return changes
 
     def inspect_online_qr(text):
         result = inspect_qr(text)
@@ -1112,6 +1197,94 @@ def create_app(settings: Settings | None = None, camera: CameraScanner | None = 
             result["reuse_required"] = not result["blank"] or bool(result["reuse_source"] and result["reuse_source"]["id"] != item["id"])
             return result
 
+    @app.post("/api/reader/erase-prepare")
+    def prepare_erase(request: Request):
+        require_station(request)
+        with reader.lock:
+            current = reader.read()
+            prepare_erase_image(current)
+            owner = store.tag_owner(current["uid"])
+            try:
+                main = TagImage.from_bytes(bytes(current["image"]), current["uid"]).snapshot()["main"]
+            except DomainError:
+                main = {}
+            proposal = ErasePreview(current["uid"], revision(current), owner["id"] if owner else None,
+                                    time.monotonic() + TAG_PREPARATION_SECONDS)
+            return {"preview_id": remember_tag_preparation(erase_previews, proposal), "uid": current["uid"],
+                    "material_name": main.get("material_name"), "spool_number": owner["spool_number"] if owner else None}
+
+    @app.post("/api/reader/erase")
+    def erase_tag(request: Request, body: EraseCommit):
+        require_station(request)
+        if not body.confirmed:
+            raise DomainError("Confirmez l’effacement du tag pour continuer.")
+        with reader.lock:
+            proposal = erase_previews.pop(body.preview_id, None)
+            if proposal is None or proposal.expires <= time.monotonic():
+                raise ConflictError("La préparation a expiré ou a déjà été utilisée. Préparer l’écriture à nouveau.")
+            current = reader.read()
+            expected(current, proposal)
+            image = prepare_erase_image(current)
+            owner = store.tag_owner(current["uid"])
+            if (owner["id"] if owner else None) != proposal.owner_id:
+                raise ConflictError("L’association du tag a changé depuis la préparation de l’effacement.")
+            image_hash = hashlib.sha256(image).hexdigest()
+            operation = store.begin_operation(
+                proposal.expected_uid, proposal.expected_revision, proposal.owner_id,
+                owner["version"] if owner else None, image_hash, erase=True)
+            observed = write_and_verify(operation, proposal.expected_uid, image, erase=True)
+            try:
+                store.finish_erase(proposal.expected_uid, image_hash, revision(observed), operation)
+                result = tag_snapshot(observed)
+            except (sqlite3.Error, ConflictError) as exc:
+                LOG.exception("Effacement vérifié, inventaire à réconcilier : %s", operation)
+                raise HTTPException(503, "Le tag est vierge après relecture. Relisez-le pour terminer la mise à jour de l’inventaire.") from exc
+            return {"tag": result, "verified": True, "simulation": settings.mode == "simulation", "operation_id": operation}
+
+    @app.post("/api/reader/copy-source")
+    def read_copy_source(request: Request):
+        require_station(request)
+        with reader.lock:
+            current = reader.read()
+            if blank(current):
+                raise DomainError("Le tag source est vierge. Présentez un tag OpenPrintTag déjà écrit.")
+            source = TagImage.from_bytes(bytes(current["image"]), current["uid"])
+            token = remember_tag_preparation(copy_sources, CopySource(source, time.monotonic() + TAG_PREPARATION_SECONDS))
+            return {"source_id": token, "tag": source.snapshot()}
+
+    @app.post("/api/reader/copy-prepare")
+    def prepare_copy(request: Request, body: CopyPreparation):
+        require_station(request)
+        with reader.lock:
+            source = copy_sources.get(body.source_id)
+            if source is None or source.expires <= time.monotonic():
+                raise ConflictError("La lecture du tag source a expiré. Relisez le tag source pour continuer.")
+            current = reader.read()
+            if current["uid"] == source.tag.uid:
+                raise DomainError("Présentez un tag différent du tag source.")
+            if store.tag_owner(current["uid"]):
+                raise ConflictError("Ce tag est associé à une bobine. Présentez un tag de destination sans association.")
+            if current.get("write_supported") is False:
+                raise HTTPException(423, current.get("write_reason", "L’écriture n’est pas prise en charge pour ce tag."))
+            if current["main_locked"] or current["aux_locked"]:
+                raise HTTPException(423, "Le tag de destination est protégé en écriture.")
+            before = tag_snapshot(current, inspect_only=True)
+            if before.get("association_pending"):
+                raise ConflictError("Ce tag attend son association à la bobine. Confirmer l’association sans réécrire le tag.")
+            capacity = current.get("usable_capacity", len(current["image"]))
+            copied = source.tag.copy_for(current["uid"], capacity)
+            image = copied.to_bytes() + bytes(current["image"])[capacity:]
+            result = tag_snapshot({**current, "image": image})
+            changes = tag_changes(before, result, current)
+            reuse = not before["blank"]
+            reuse_from = {"uid": current["uid"], "inventory_id": None, "inventory_version": None} if reuse else None
+            token = remember_tag_preparation(previews, Preview(
+                current["uid"], revision(current), image, time.monotonic() + TAG_PREPARATION_SECONDS,
+                {"kind": "rfid_copy", "source_uid": source.tag.uid}, reuse_from=reuse_from, copy_source_uid=source.tag.uid))
+            return {"preview_id": token, "tag": result, "changes": changes,
+                    "expires_in_seconds": TAG_PREPARATION_SECONDS, "copy_source_uid": source.tag.uid,
+                    "reuse": reuse, "reused_tag": {"uid": current["uid"]} if reuse else None}
+
     @app.post("/api/reader/prepare")
     def prepare(request: Request, body: Prepare):
         require_station(request)
@@ -1180,15 +1353,7 @@ def create_app(settings: Settings | None = None, camera: CameraScanner | None = 
                 if proposed.instance_uuid != original.instance_uuid:
                     raise DomainError("Une simple modification doit conserver l’identité de la bobine. Le réemploi est une opération distincte.")
             after = proposed.snapshot()
-            changes = []
-            for region in ("main", "aux"):
-                changed = before.get(region, {}) != after.get(region, {})
-                if changed and current[f"{region}_locked"]:
-                    raise HTTPException(423, f"La région {region} est protégée. Les champs concernés ne peuvent pas être modifiés.")
-                for name in sorted(set(before.get(region, {})) | set(after.get(region, {}))):
-                    old, new = before.get(region, {}).get(name), after.get(region, {}).get(name)
-                    if old != new:
-                        changes.append({"region": region, "name": name, "before": old, "after": new})
+            changes = tag_changes(before, after, current)
             if body.mode == "update" and not changes:
                 raise DomainError("Aucune modification à écrire.")
             proposed_record = {**current, "image": proposed.to_bytes()}
@@ -1196,13 +1361,6 @@ def create_app(settings: Settings | None = None, camera: CameraScanner | None = 
             preview_snapshot = tag_snapshot(proposed_record, observe=False, pending_inventory=inventory_item, reuse_from=reuse_from)
             if (preview_snapshot.get("inventory") or {}).get("label_state") == "qr" and not inventory_item:
                 raise ConflictError("Cette identité possède une fiche QR. Préparer le tag depuis son étiquette complète pour l’associer à cette fiche.")
-            stamp = time.monotonic()
-            for token in list(previews):
-                if previews[token].expires < stamp:
-                    del previews[token]
-            while len(previews) >= 16:
-                previews.popitem(last=False)
-            token = secrets.token_urlsafe(24)
             provenance = store.source(current["uid"]) if body.mode == "update" else {"kind": "manual"}
             if inventory_item and report is None:
                 provenance = {"kind": "inventory", "inventory_id": inventory_item["id"], "spool_number": inventory_item["spool_number"]}
@@ -1214,10 +1372,12 @@ def create_app(settings: Settings | None = None, camera: CameraScanner | None = 
             if body.qr_raw:
                 report = inspect_qr(body.qr_raw)
                 provenance = {"kind": "qr", "raw": body.qr_raw, "qr_kind": report["kind"], "message": report["message"]}
-            previews[token] = Preview(current["uid"], revision(current), proposed.to_bytes(), stamp + 300, provenance,
-                                      inventory_item["id"] if inventory_item else None,
-                                      inventory_item["version"] if inventory_item else None, body.inventory_recreate, reuse_from)
-            return {"preview_id": token, "tag": preview_snapshot, "changes": changes, "expires_in_seconds": 300,
+            token = remember_tag_preparation(previews, Preview(
+                current["uid"], revision(current), proposed.to_bytes(), time.monotonic() + TAG_PREPARATION_SECONDS,
+                provenance, inventory_item["id"] if inventory_item else None,
+                inventory_item["version"] if inventory_item else None, body.inventory_recreate, reuse_from))
+            return {"preview_id": token, "tag": preview_snapshot, "changes": changes,
+                    "expires_in_seconds": TAG_PREPARATION_SECONDS,
                     "recreation": body.inventory_recreate, "reuse": body.reuse_tag,
                     "prusa_tracking_missing": missing_prusa_tracking_data(preview_snapshot["main"]),
                     "reused_tag": {"uid": current["uid"], "inventory": store.tag_owner(current["uid"])} if body.reuse_tag else None}
@@ -1232,6 +1392,8 @@ def create_app(settings: Settings | None = None, camera: CameraScanner | None = 
             current = reader.read()
             if current["uid"] != proposal.uid or revision(current) != proposal.revision:
                 raise ConflictError("Le tag a changé depuis la préparation. Aucune nouvelle écriture n’a été lancée; relire puis préparer à nouveau.")
+            if proposal.copy_source_uid is not None and store.tag_owner(proposal.uid):
+                raise ConflictError("Ce tag est associé à une bobine. Présentez un tag de destination sans association.")
             if not blank(current):
                 snapshot = tag_snapshot(current, observe=False, inspect_only=proposal.reuse_from is not None)
                 if snapshot.get("association_pending"):
@@ -1242,23 +1404,8 @@ def create_app(settings: Settings | None = None, camera: CameraScanner | None = 
                 store.check_tag_destination(target, intended, proposal.reuse_from)
             operation = store.begin_operation(proposal.uid, proposal.revision, proposal.inventory_id, proposal.inventory_version,
                                               hashlib.sha256(proposal.image).hexdigest(), reuse_from=proposal.reuse_from)
-            try:
-                if proposal.reuse_from is not None:
-                    reader.write(proposal.image, reuse=True)
-                else:
-                    reader.write(proposal.image)
-                observed = reader.read()
-                if observed["uid"] != proposal.uid or bytes(observed["image"]) != proposal.image:
-                    raise ReaderUnavailable("La relecture ne correspond pas à l’écriture demandée.")
-            except WriteRejected as exc:
-                store.end_operation(operation, "rejected", detail=str(exc))
-                raise HTTPException(exc.status_code, str(exc)) from exc
-            except Exception as exc:
-                try:
-                    store.end_operation(operation, "uncertain", detail="Écriture non confirmée par relecture; ne pas répéter sans lire le tag.")
-                except sqlite3.Error:
-                    LOG.exception("Écriture incertaine; journal indisponible : %s", operation)
-                raise HTTPException(503, "Le résultat de l’écriture est incertain. Relire le tag avant toute nouvelle tentative.") from exc
+            options = {"reuse": True} if proposal.reuse_from is not None else {}
+            observed = write_and_verify(operation, proposal.uid, proposal.image, **options)
             try:
                 store.end_operation(operation, "tag_verified", revision(observed))
                 store.save_source(proposal.uid, proposal.provenance)

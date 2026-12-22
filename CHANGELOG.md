@@ -1,5 +1,14 @@
 # Versions publiques
 
+## v0.27.0-rc.12 — 22 décembre 2026
+
+Dans **Écriture**, deux actions permettent de réutiliser les tags OpenPrintTag.
+
+- **Copier un tag** transfère ses données vers un autre tag compatible. OPT Station présente un aperçu avant l’écriture, attribue à la copie un nouvel identifiant de bobine et vérifie le résultat par relecture.
+- **Effacer un tag** affiche l’identifiant du tag et demande une confirmation. Après l’effacement, OPT Station relit le tag pour vérifier qu’il est vierge et prêt à être réutilisé. Si le tag était associé à une bobine, sa fiche reste accessible par QR.
+
+**Effacement validé sur le Raspberry Pi avec le lecteur ACR1552.** La fenêtre de confirmation a été vérifiée avec un tag réel, puis l’utilisateur a confirmé le résultat de l’effacement.
+
 ## v0.27.0-rc.11 — 19 décembre 2026
 
 La carte **Impression en cours** ouvre directement la rubrique **Imprimante**. Toute sa surface, y compris la barre d’avancement, est cliquable. Le raccourci fonctionne au toucher, à la souris et au clavier.

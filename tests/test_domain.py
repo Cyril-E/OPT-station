@@ -115,6 +115,29 @@ def test_new_creations_from_same_favorite_have_different_instances():
     assert uuid.UUID(first.instance_uuid).version == 4
 
 
+def test_copy_preserves_material_and_tracking_values_in_a_new_layout():
+    source = make_tag({**MAIN, "brand_specific_instance_id": "ORIG-001", "write_protection": "irreversible"},
+                      {"consumed_weight": 123.5}, capacity=512)
+    values = cbor2.loads(region_bytes(source, "main"))
+    values[60000] = cbor2.CBORTag(60099, {"future": [b"opaque", 65535]})
+    source = replace_region(source, "main", values)
+    aux = cbor2.loads(region_bytes(source, "aux"))
+    aux[60001] = 2**53 + 1
+    source = replace_region(source, "aux", aux)
+
+    copy = source.copy_for("E004010000000011", 312)
+    assert len(copy.to_bytes()) == 312
+    assert uuid.UUID(copy.instance_uuid).version == 4
+    assert copy.instance_uuid != source.instance_uuid
+    values[0] = uuid.UUID(copy.instance_uuid).bytes
+    del values[5], values[13]
+    assert cbor2.loads(region_bytes(copy, "main")) == values
+    assert cbor2.loads(region_bytes(copy, "aux")) == aux
+    assert copy.snapshot()["remaining_weight"] == source.snapshot()["remaining_weight"]
+    with pytest.raises(DomainError, match="ne tiennent pas"):
+        source.copy_for("E004010000000011", 96)
+
+
 def test_aux_update_preserves_meta_headers_main_and_other_ndef_records():
     original = (SPEC_ROOT / "tests/encode_decode/01_data.bin").read_bytes()
     # Insert a NULL TLV, an unrelated proprietary TLV and another NULL TLV.

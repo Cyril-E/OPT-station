@@ -85,6 +85,111 @@ def test_prepared_write_rejects_replaced_tag(station):
     assert client.post("/api/reader/write", json={"preview_id": token}).status_code == 409
 
 
+def test_copy_requires_another_tag_and_rechecks_it_at_commit(station):
+    app, client, settings = station
+    source = client.post("/api/reader/copy-source", json={}).raise_for_status().json()
+    request = {"source_id": source["source_id"]}
+    assert client.post("/api/reader/copy-prepare", json=request).status_code == 422
+    target = client.post("/api/simulator/blank", json={}).raise_for_status().json()
+    preview = client.post("/api/reader/copy-prepare", json=request).raise_for_status().json()
+    client.post("/api/simulator/select", json={"uid": source["tag"]["uid"]}).raise_for_status()
+    body = {"preview_id": preview["preview_id"]}
+    assert client.post("/api/reader/write", json=body).status_code == 409
+    assert not app.state.store.operations()
+    client.post("/api/simulator/select", json={"uid": target["uid"]}).raise_for_status()
+    assert client.post("/api/reader/write", json=body).status_code == 409
+    assert read(client)["blank"]
+
+
+def test_copy_cannot_replace_a_protected_or_newly_associated_tag(station):
+    app, client, settings = station
+    source = client.post("/api/reader/copy-source", json={}).raise_for_status().json()
+    target = client.post("/api/simulator/select", json={"uid": "E004010000000002"}).raise_for_status().json()
+    request = {"source_id": source["source_id"]}
+    assert client.post("/api/reader/copy-prepare", json=request).status_code == 423
+    app.state.reader.protect(False, False)
+    target = read(client)
+    preview = client.post("/api/reader/copy-prepare", json=request).raise_for_status().json()
+    spool = client.post("/api/inventory/add", json=identity(target)).raise_for_status().json()
+    assert client.post("/api/reader/write", json={"preview_id": preview["preview_id"]}).status_code == 409
+    assert client.post("/api/reader/copy-prepare", json=request).status_code == 409
+    assert read(client)["inventory"]["id"] == spool["id"]
+    assert read(client)["instance_uuid"] == target["instance_uuid"]
+    assert not app.state.store.operations()
+
+
+def test_erase_requires_confirmation_and_preserves_a_reusable_spool(station):
+    app, client, settings = station
+    tag = read(client)
+    item = client.post("/api/inventory/add", json=identity(tag)).raise_for_status().json()
+    client.put(f"/api/inventory/{item['id']}/notes", json={"text": "Ma bobine", "revision": 0}).raise_for_status()
+    app.state.store.save_source(tag["uid"], {"kind": "manual"})
+    before = app.state.reader.read()["image"]
+    preview = client.post("/api/reader/erase-prepare", json={}).raise_for_status().json()
+    assert preview["uid"] == tag["uid"] and preview["spool_number"] == item["spool_number"]
+    body = {"preview_id": preview["preview_id"]}
+    assert client.post("/api/reader/erase", json=body).status_code == 422
+    assert client.post("/api/reader/erase", json={**body, "confirmed": False}).status_code == 422
+    assert client.post("/api/reader/write", json=body).status_code == 409
+    assert not app.state.store.operations() and app.state.reader.read()["image"] == before
+
+    result = client.post("/api/reader/erase", json={**body, "confirmed": True}).raise_for_status().json()
+    blank = result["tag"]
+    assert result["verified"] and blank["blank"] and blank["uid"] == tag["uid"]
+    assert blank["provenance"]["kind"] == "tag"
+    assert not any(app.state.reader.read()["image"])
+    archived = client.get(f"/api/inventory/{item['id']}").raise_for_status().json()
+    assert archived["label_state"] == "qr" and archived["uid"] is None
+    assert archived["notes"] == "Ma bobine" and archived["aux"] == item["aux"]
+    assert archived["spool_number"] == item["spool_number"] and archived["in_stock"] == item["in_stock"]
+    operation = app.state.store.operations()[0]
+    assert operation["action"] == "erase" and operation["status"] == "complete"
+    assert client.post("/api/reader/erase", json={**body, "confirmed": True}).status_code == 409
+    prepared = client.post("/api/reader/prepare", json={
+        **identity(blank), "mode": "create", "main": {"material_class": "FFF"},
+    }).raise_for_status().json()
+    new = client.post("/api/reader/write", json={"preview_id": prepared["preview_id"]}).raise_for_status().json()["tag"]
+    assert new["uid"] == tag["uid"] and new["instance_uuid"] != tag["instance_uuid"] and new["inventory"] is None
+
+
+@pytest.mark.parametrize("change", ["tag", "association"])
+def test_erase_rejects_a_changed_target(station, change):
+    app, client, settings = station
+    target = read(client)
+    preview = client.post("/api/reader/erase-prepare", json={}).raise_for_status().json()
+    if change == "tag":
+        client.post("/api/simulator/select", json={"uid": "E004010000000002"}).raise_for_status()
+    else:
+        client.post("/api/inventory/add", json=identity(target)).raise_for_status()
+    before = app.state.reader.read()
+    result = client.post("/api/reader/erase", json={"preview_id": preview["preview_id"], "confirmed": True})
+    assert result.status_code == 409 and app.state.reader.read() == before
+    assert not app.state.store.operations()
+
+
+def test_rereading_a_verified_blank_completes_an_interrupted_erase(station, monkeypatch):
+    app, client, settings = station
+    item = client.post("/api/inventory/add", json=identity(read(client))).raise_for_status().json()
+    preview = client.post("/api/reader/erase-prepare", json={}).raise_for_status().json()
+    original = app.state.reader.write
+    writes = []
+
+    def interrupted(image, *, erase=False):
+        writes.append(erase)
+        original(image, erase=erase)
+        raise OSError("Connexion interrompue après effacement")
+
+    monkeypatch.setattr(app.state.reader, "write", interrupted)
+    result = client.post("/api/reader/erase", json={"preview_id": preview["preview_id"], "confirmed": True})
+    assert result.status_code == 503
+    assert app.state.store.get_spool(item["id"])["uid"] == preview["uid"]
+    assert app.state.store.operations()[0]["status"] == "uncertain"
+    assert read(client)["blank"]
+    assert app.state.store.get_spool(item["id"])["uid"] is None
+    assert app.state.store.operations()[0]["status"] == "complete"
+    assert writes == [True]
+
+
 def test_successful_edit_preserves_identity_and_updates_known_spool(station):
     app, client, settings = station
     tag = read(client)
@@ -152,6 +257,8 @@ def test_remote_inventory_and_favorites_without_remote_nfc(station):
         assert remote.get("/api/reader/tag").status_code == 403
         assert remote.get("/api/simulator/tags").status_code == 403
         assert remote.post("/api/reader/prepare", json={**identity(tag), "mode": "update", "main": {}}).status_code == 403
+        assert remote.post("/api/reader/erase-prepare", json={}).status_code == 403
+        assert remote.post("/api/reader/erase", json={"preview_id": "unavailable", "confirmed": True}).status_code == 403
         assert remote.get("/api/inventory").json()["items"][0]["id"] == item["id"]
         assert remote.post(f"/api/inventory/{item['id']}/remove", json={"version": item["version"]}).status_code == 200
         response = remote.post("/api/favorites", json={"name": "Favori réseau", "main": {"material_class": "FFF"}})
